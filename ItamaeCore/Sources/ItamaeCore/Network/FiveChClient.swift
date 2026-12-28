@@ -45,7 +45,7 @@ public struct FiveChClient: Sendable {
     }
 
     public func subjects(of board: Board) async throws -> Data {
-        guard board.directory.wholeMatch(of: /[A-Za-z0-9_\-]+/) != nil else { throw FetchError.invalidAddress }
+        guard isBoardDirectory(board.directory) else { throw FetchError.invalidAddress }
         return try await whole(request(host: board.host, path: "\(board.directory)/subject.txt"))
     }
 
@@ -61,7 +61,7 @@ public struct FiveChClient: Sendable {
         partial.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
         let (body, response) = try await send(partial)
-        guard response.url?.path == partial.url?.path else { return .gone }
+        guard !redirected(response, from: partial) else { return .gone }
         switch response.statusCode {
         case 206:
             // 保存済みの末尾と重ねた1バイトが改行でなければ、途中のレスが削除されて位置がずれている
@@ -81,7 +81,7 @@ public struct FiveChClient: Sendable {
 
     private func full(_ request: URLRequest) async throws -> DatResult {
         let (body, response) = try await send(request)
-        guard response.url?.path == request.url?.path else { return .gone }
+        guard !redirected(response, from: request) else { return .gone }
         return try result(body, response)
     }
 
@@ -96,15 +96,21 @@ public struct FiveChClient: Sendable {
 
     private func whole(_ request: URLRequest) async throws -> Data {
         let (body, response) = try await send(request)
-        guard response.url?.path == request.url?.path, response.statusCode == 200 else {
+        guard !redirected(response, from: request), response.statusCode == 200 else {
             throw FetchError.http(response.statusCode)
         }
         return body
     }
 
+    // 板のサーバーの引っ越しは 5ch.io の中の同じパスになる
+    private func redirected(_ response: HTTPURLResponse, from request: URLRequest) -> Bool {
+        guard let url = response.url, let host = url.host() else { return true }
+        return !isFiveChHost(host) || url.path != request.url?.path
+    }
+
     // host は板一覧や保存データから来るので、5ch.io 以外へは送らない
     private func request(host: String, path: String) throws -> URLRequest {
-        guard host.wholeMatch(of: /[A-Za-z0-9.\-]+\.5ch\.io/) != nil, let url = URL(string: "https://\(host)/\(path)")
+        guard isFiveChHost(host), let url = URL(string: "https://\(host)/\(path)")
         else { throw FetchError.invalidAddress }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue(UserAgent.string(version: version), forHTTPHeaderField: "User-Agent")

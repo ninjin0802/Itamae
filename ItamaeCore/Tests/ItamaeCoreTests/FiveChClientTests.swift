@@ -164,3 +164,20 @@ func 対象外のホストとは通信しない(host: String) async throws {
     }
     #expect(await transport.requests.isEmpty)
 }
+
+@Test func 別の5chホストの同じパスなら読む() async throws {
+    let dat = Reply(body: "new\n", url: "https://fox.5ch.io/soft/dat/1768580567.dat")
+    #expect(try await fetch([dat], cached: nil).0 == .updated(CachedDat(data: Data("new\n".utf8), lastModified: nil)))
+    let list = Reply(body: "subject", url: "https://fox.5ch.io/soft/subject.txt")
+    let client = FiveChClient(transport: FakeTransport([list]), version: "0.1.0")
+    #expect(try await client.subjects(of: board) == Data("subject".utf8))
+}
+
+@Test(arguments: ["example.com", "evil5ch.io", "a.5ch.io.example.com"]) func 別ドメインの同じパスは読まない(host: String) async throws {
+    let dat = Reply(body: "new\n", url: "https://\(host)/soft/dat/1768580567.dat")
+    #expect(try await fetch([dat]).0 == .gone)
+    #expect(try await fetch([dat], cached: nil).0 == .gone)
+    let list = Reply(body: "subject", url: "https://\(host)/soft/subject.txt")
+    let client = FiveChClient(transport: FakeTransport([list]), version: "0.1.0")
+    await #expect(throws: FetchError.http(200)) { try await client.subjects(of: board) }
+}
