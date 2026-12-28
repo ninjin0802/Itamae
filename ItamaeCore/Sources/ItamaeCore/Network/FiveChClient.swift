@@ -107,15 +107,15 @@ public struct FiveChClient: Sendable {
         return body
     }
 
-    // 板のサーバーの引っ越しは 5ch.io の中の同じパスになる
+    // 板のサーバーの引っ越しは、対象のドメインの中の同じパスになる
     private func redirected(_ response: HTTPURLResponse, from request: URLRequest) -> Bool {
         guard let url = response.url, let host = url.host() else { return true }
-        return !isFiveChHost(host) || url.path != request.url?.path
+        return !isAllowedHost(host) || url.path != request.url?.path
     }
 
-    // host は板一覧や保存データから来るので、5ch.io 以外へは送らない
+    // host は板一覧や保存データから来るので、5ch と BBSPINK 以外へは送らない
     private func request(host: String, path: String) throws -> URLRequest {
-        guard isFiveChHost(host), let url = URL(string: "https://\(host)/\(path)")
+        guard isAllowedHost(host), let url = URL(string: "https://\(host)/\(path)")
         else { throw FetchError.invalidAddress }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue(UserAgent.string(version: version), forHTTPHeaderField: "User-Agent")

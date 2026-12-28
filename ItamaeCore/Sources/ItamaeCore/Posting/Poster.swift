@@ -27,13 +27,13 @@ public struct Poster: Sendable {
 
     /// throw したときは、まだ送っていない
     public func submit(_ draft: Draft, host: String, id: ThreadID) async throws -> PostOutcome {
-        guard isFiveChHost(host), let thread = Self.threadURL(host: host, id: id),
+        guard isAllowedHost(host), let thread = Self.threadURL(host: host, id: id),
               let page = URL(string: "https://\(host)/test/read.cgi/\(id.board)/\(id.key)/l1")
         else { throw FetchError.invalidAddress }
 
         let (data, response) = try await transport.send(request(page, referer: thread))
         guard data.count <= FiveChClient.limit else { throw FetchError.tooLarge }
-        guard response.statusCode == 200, let url = response.url, isFiveChHost(url.host() ?? ""), url.path == page.path
+        guard response.statusCode == 200, let url = response.url, isAllowedHost(url.host() ?? ""), url.path == page.path
         else { throw FetchError.http(response.statusCode) }
         guard let form = PostForm.parse(data, pageURL: url) else { throw PostError.formNotFound }
         func values(_ name: String) -> [String] { form.fields.filter { $0.name == name }.map(\.value) }
@@ -66,7 +66,7 @@ public struct Poster: Sendable {
         request.httpBody = form.encoded()
         // 送った後は、何が起きても書き込めた可能性が残る
         guard let (data, response) = try? await transport.send(request), data.count <= FiveChClient.limit,
-              let url = response.url, isFiveChHost(url.host() ?? "")
+              let url = response.url, isAllowedHost(url.host() ?? "")
         else { return .unknown }
         return PostResponse.parse(data, status: response.statusCode, pageURL: url)
     }

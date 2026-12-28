@@ -27,7 +27,7 @@ public enum BoardMenuParser {
     private static func board(_ entry: [String: Any]) -> Board? {
         guard let name = entry["board_name"] as? String,
               let url = (entry["url"] as? String).flatMap(URL.init(string:)),
-              let host = url.host(), isFiveChHost(host),
+              let host = url.host(), isAllowedHost(host),
               url.pathComponents.count == 2,
               isBoardDirectory(url.pathComponents[1])
         else { return nil }

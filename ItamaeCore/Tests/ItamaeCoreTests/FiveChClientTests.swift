@@ -147,7 +147,7 @@ private func expectPlain(_ request: URLRequest) {
     await #expect(throws: FetchError.http(503)) { try await client.subjects(of: board) }
 }
 
-@Test(arguments: ["example.com", "evil5ch.io", "5ch.io", "a.5ch.io.example.com", "example.com/.5ch.io", "u@a.5ch.io", "a.5ch.io:80", ""])
+@Test(arguments: ["example.com", "evil5ch.io", "5ch.io", "evilbbspink.com", "bbspink.com", "a.bbspink.com.example.com", "a.5ch.io.example.com", "example.com/.5ch.io", "u@a.5ch.io", "a.5ch.io:80", ""])
 func 対象外のホストとは通信しない(host: String) async throws {
     let transport = FakeTransport([])
     let client = FiveChClient(transport: transport, version: "0.1.0")
@@ -194,4 +194,14 @@ func 対象外のホストとは通信しない(host: String) async throws {
     // 続きの要求に 200 が返った場合と、取り直した場合も同じ
     await #expect(throws: FetchError.invalidContent) { try await fetch([Reply(body: body)]) }
     await #expect(throws: FetchError.invalidContent) { try await fetch([Reply(status: 416), Reply(body: body)]) }
+}
+
+@Test func BBSPINKの一覧とdatは同じ板のサーバーから取る() async throws {
+    let transport = FakeTransport([Reply(body: "subject"), Reply(body: "a<>b\n")])
+    let client = FiveChClient(transport: transport, version: "0.1.0")
+    _ = try await client.subjects(of: Board(name: "板", host: "mercury.bbspink.com", directory: "soft"))
+    _ = try await client.dat(host: "mercury.bbspink.com", id: id, cached: nil)
+    #expect(await transport.requests.map { $0.url!.absoluteString } == [
+        "https://mercury.bbspink.com/soft/subject.txt", "https://mercury.bbspink.com/soft/dat/1768580567.dat",
+    ])
 }

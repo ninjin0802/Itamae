@@ -53,7 +53,7 @@ public struct AppState: Codable, Hashable, Sendable {
                   favorites: try values.decode([Board].self, forKey: .favorites),
                   threads: try values.decode([String: ThreadRecord].self, forKey: .threads),
                   drafts: try values.decode([String: Draft].self, forKey: .drafts))
-        guard favorites.allSatisfy({ isFiveChHost($0.host) && isBoardDirectory($0.directory) }),
+        guard favorites.allSatisfy({ isAllowedHost($0.host) && isBoardDirectory($0.directory) }),
               threads.keys.allSatisfy(Self.isStorageKey), drafts.keys.allSatisfy(Self.isStorageKey)
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "保存された板やスレが不正です"))

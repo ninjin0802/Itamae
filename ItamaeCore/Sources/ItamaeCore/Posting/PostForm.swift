@@ -48,7 +48,7 @@ public struct PostForm: Hashable, Sendable {
     }
 
     static func isPostAddress(_ url: URL) -> Bool {
-        url.scheme == "https" && isFiveChHost(url.host() ?? "") && url.path == "/test/bbs.cgi"
+        url.scheme == "https" && isAllowedHost(url.host() ?? "") && url.path == "/test/bbs.cgi"
     }
 
     private static func attributes(_ text: Substring) -> [String: String] {

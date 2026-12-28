@@ -137,3 +137,15 @@ private func expectHeaders(_ request: URLRequest) {
     let transport = FakeTransport([.page("", status: 302)])
     await #expect(throws: FetchError.http(302)) { try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) }
 }
+
+@Test func BBSPINKへの投稿は同じサーバーへ送る() async throws {
+    let page = Reply.page("""
+    <form method="POST" action="//mercury.bbspink.com/test/bbs.cgi"><input type="hidden" name="bbs" value="soft">
+    <input type="hidden" name="key" value="1768580567"><input type="submit" name="submit" value="書き込む"></form>
+    """)
+    let transport = FakeTransport([page, success])
+    #expect(try await poster(transport).submit(draft, host: "mercury.bbspink.com", id: id) == .success)
+    #expect(await transport.requests.map { $0.url!.absoluteString } == [
+        "https://mercury.bbspink.com/test/read.cgi/soft/1768580567/l1", "https://mercury.bbspink.com/test/bbs.cgi",
+    ])
+}

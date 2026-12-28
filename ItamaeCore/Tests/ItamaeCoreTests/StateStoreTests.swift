@@ -135,3 +135,11 @@ func 壊れていたら控えに移す(json: String) throws {
     state.markRead(other, upTo: 5)
     #expect(state.unread(ThreadSummary(id: other, title: "題", count: 15)) == nil)
 }
+
+@Test func BBSPINKのお気に入りを保存して読み直せる() throws {
+    try withFolder { _, store in
+        let state = AppState(favorites: [Board(name: "板", host: "mercury.bbspink.com", directory: "x")])
+        try store.save(state)
+        #expect(try store.load() == state)
+    }
+}

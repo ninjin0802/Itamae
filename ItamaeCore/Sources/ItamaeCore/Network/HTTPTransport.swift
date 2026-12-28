@@ -37,9 +37,9 @@ public struct URLSessionTransport: HTTPTransport {
         return (data, response)
     }
 
-    // POST の本文を 5ch の外へ送り直さないため、従わない転送は 3xx の応答のまま返す
+    // POST の本文を送り直さないため、従わない転送は 3xx の応答のまま返す
     static func follows(_ original: URLRequest, to redirected: URLRequest) -> Bool {
-        original.httpMethod == "GET" && redirected.url?.scheme == "https" && isFiveChHost(redirected.url?.host() ?? "")
+        original.httpMethod == "GET" && redirected.url?.scheme == "https" && isAllowedHost(redirected.url?.host() ?? "")
     }
 }
 

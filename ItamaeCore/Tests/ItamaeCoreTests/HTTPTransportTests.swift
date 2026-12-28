@@ -13,10 +13,11 @@ import Testing
 @testable import ItamaeCore
 
 @Test(arguments: [
-    ("GET", "https://fox.5ch.io/a", true), ("GET", "https://example.com/a", false), ("GET", "http://fox.5ch.io/a", false),
+    ("GET", "https://fox.5ch.io/a", true), ("GET", "https://phoebe.bbspink.com/a", true), ("GET", "https://evilbbspink.com/a", false),
+    ("GET", "https://example.com/a", false), ("GET", "http://fox.5ch.io/a", false),
     ("POST", "https://fox.5ch.io/a", false), ("POST", "https://example.com/a", false),
 ])
-func 転送に従うのは5chの中へのGETだけ(method: String, target: String, follows: Bool) {
+func 転送に従うのは対象のドメインへのGETだけ(method: String, target: String, follows: Bool) {
     var original = URLRequest(url: URL(string: "https://egg.5ch.io/a")!)
     original.httpMethod = method
     #expect(URLSessionTransport.follows(original, to: URLRequest(url: URL(string: target)!)) == follows)
