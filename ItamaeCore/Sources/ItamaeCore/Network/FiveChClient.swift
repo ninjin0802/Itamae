@@ -23,6 +23,7 @@ public enum FetchError: Error, Hashable {
     case http(Int)
     case tooLarge
     case invalidAddress
+    case invalidContent
 }
 
 enum UserAgent {
@@ -87,9 +88,13 @@ public struct FiveChClient: Sendable {
 
     private func result(_ body: Data, _ response: HTTPURLResponse) throws -> DatResult {
         switch response.statusCode {
-        case 200: .updated(CachedDat(data: body, lastModified: response.value(forHTTPHeaderField: "Last-Modified")))
-        case 304: .unchanged
-        case 300..<400, 404, 410: .gone
+        case 200:
+            // 障害時の空やエラーページで、取り直せない保存済みログを上書きしない
+            guard body.prefix(while: { $0 != 0x0A }).range(of: Data("<>".utf8)) != nil
+            else { throw FetchError.invalidContent }
+            return .updated(CachedDat(data: body, lastModified: response.value(forHTTPHeaderField: "Last-Modified")))
+        case 304: return .unchanged
+        case 300..<400, 404, 410: return .gone
         default: throw FetchError.http(response.statusCode)
         }
     }

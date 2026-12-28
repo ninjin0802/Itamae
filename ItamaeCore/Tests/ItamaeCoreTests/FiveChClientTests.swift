@@ -50,7 +50,7 @@ private func expectPlain(_ request: URLRequest) {
 }
 
 @Test func すべての要求に名乗りとhttpsを使う() async throws {
-    let transport = FakeTransport([Reply(body: "menu"), Reply(body: "subject"), Reply(body: "dat")])
+    let transport = FakeTransport([Reply(body: "menu"), Reply(body: "subject"), Reply(body: "a<>b")])
     let client = FiveChClient(transport: transport, version: "0.1.0")
     #expect(try await client.boardMenu() == Data("menu".utf8))
     #expect(try await client.subjects(of: board) == Data("subject".utf8))
@@ -68,8 +68,8 @@ private func expectPlain(_ request: URLRequest) {
 }
 
 @Test(arguments: [nil, CachedDat(data: Data(), lastModified: "昔")]) func 保存がなければ全体を取る(cached: CachedDat?) async throws {
-    let (result, requests) = try await fetch([Reply(body: "new\n", headers: ["Last-Modified": "今"])], cached: cached)
-    #expect(result == .updated(CachedDat(data: Data("new\n".utf8), lastModified: "今")))
+    let (result, requests) = try await fetch([Reply(body: "new<>\n", headers: ["Last-Modified": "今"])], cached: cached)
+    #expect(result == .updated(CachedDat(data: Data("new<>\n".utf8), lastModified: "今")))
     #expect(requests.count == 1)
     expectPlain(requests[0])
 }
@@ -94,16 +94,16 @@ private func expectPlain(_ request: URLRequest) {
 @Test(arguments: [
     partial("x\n"), partial(""), partial("\ndef\n", range: "bytes 0-9/10"), partial("\ndef\n", range: nil), Reply(status: 416),
 ]) fileprivate func ずれたら全体を取り直す(first: Reply) async throws {
-    let (result, requests) = try await fetch([first, Reply(body: "new\n")])
-    #expect(result == .updated(CachedDat(data: Data("new\n".utf8), lastModified: nil)))
+    let (result, requests) = try await fetch([first, Reply(body: "new<>\n")])
+    #expect(result == .updated(CachedDat(data: Data("new<>\n".utf8), lastModified: nil)))
     #expect(requests.count == 2)
     expectPlain(requests[1])
 }
 
 @Test func 保存が改行で終わらなければ取り直す() async throws {
-    let (result, requests) = try await fetch([partial("\ndef\n", range: "bytes 2-9/10"), Reply(body: "new\n")],
+    let (result, requests) = try await fetch([partial("\ndef\n", range: "bytes 2-9/10"), Reply(body: "new<>\n")],
                                              cached: CachedDat(data: Data("abc".utf8), lastModified: nil))
-    #expect(result == .updated(CachedDat(data: Data("new\n".utf8), lastModified: nil)))
+    #expect(result == .updated(CachedDat(data: Data("new<>\n".utf8), lastModified: nil)))
     #expect(requests.count == 2)
 }
 
@@ -115,7 +115,7 @@ private func expectPlain(_ request: URLRequest) {
 }
 
 @Test func 状態番号ごとの扱い() async throws {
-    #expect(try await fetch([Reply(body: "new\n")]).0 == .updated(CachedDat(data: Data("new\n".utf8), lastModified: nil)))
+    #expect(try await fetch([Reply(body: "new<>\n")]).0 == .updated(CachedDat(data: Data("new<>\n".utf8), lastModified: nil)))
     #expect(try await fetch([Reply(status: 304)]).0 == .unchanged)
     #expect(try await fetch([Reply(status: 404)]).0 == .gone)
     #expect(try await fetch([Reply(status: 410)]).0 == .gone)
@@ -166,15 +166,15 @@ func 対象外のホストとは通信しない(host: String) async throws {
 }
 
 @Test func 別の5chホストの同じパスなら読む() async throws {
-    let dat = Reply(body: "new\n", url: "https://fox.5ch.io/soft/dat/1768580567.dat")
-    #expect(try await fetch([dat], cached: nil).0 == .updated(CachedDat(data: Data("new\n".utf8), lastModified: nil)))
+    let dat = Reply(body: "new<>\n", url: "https://fox.5ch.io/soft/dat/1768580567.dat")
+    #expect(try await fetch([dat], cached: nil).0 == .updated(CachedDat(data: Data("new<>\n".utf8), lastModified: nil)))
     let list = Reply(body: "subject", url: "https://fox.5ch.io/soft/subject.txt")
     let client = FiveChClient(transport: FakeTransport([list]), version: "0.1.0")
     #expect(try await client.subjects(of: board) == Data("subject".utf8))
 }
 
 @Test(arguments: ["example.com", "evil5ch.io", "a.5ch.io.example.com"]) func 別ドメインの同じパスは読まない(host: String) async throws {
-    let dat = Reply(body: "new\n", url: "https://\(host)/soft/dat/1768580567.dat")
+    let dat = Reply(body: "new<>\n", url: "https://\(host)/soft/dat/1768580567.dat")
     #expect(try await fetch([dat]).0 == .gone)
     #expect(try await fetch([dat], cached: nil).0 == .gone)
     let list = Reply(body: "subject", url: "https://\(host)/soft/subject.txt")
@@ -187,4 +187,11 @@ func 対象外のホストとは通信しない(host: String) async throws {
     #expect(try await fetch([Reply(status: status)], cached: nil).0 == .gone)
     let client = FiveChClient(transport: FakeTransport([Reply(status: status)]), version: "0.1.0")
     await #expect(throws: FetchError.http(status)) { try await client.subjects(of: board) }
+}
+
+@Test(arguments: ["", "<!DOCTYPE html>\n<p>a<>b</p>\n", "Service Unavailable"]) func datの形でない200は失敗にする(body: String) async throws {
+    await #expect(throws: FetchError.invalidContent) { try await fetch([Reply(body: body)], cached: nil) }
+    // 続きの要求に 200 が返った場合と、取り直した場合も同じ
+    await #expect(throws: FetchError.invalidContent) { try await fetch([Reply(body: body)]) }
+    await #expect(throws: FetchError.invalidContent) { try await fetch([Reply(status: 416), Reply(body: body)]) }
 }

@@ -439,4 +439,66 @@ private func dat(_ title: String, _ count: Int) -> String {
         }
         #expect(defaults.string(forKey: "unrelated") == "keep")
     }
+
+    @Test func 異常な応答では保存済みのログを上書きしない() async throws {
+        let f = Fixture(); defer { f.clean() }
+        try f.write("logs/soft/\(a.key).dat", dat("title", 2))
+        await f.transport.set(datURL(a), "<html>error</html>")
+        let model = f.model()
+        await model.open(a, host: board.host)
+        #expect(model.thread?.posts.count == 2)
+        #expect(model.notice == "読み込めませんでした（5ch の応答が正しくありません）")
+        #expect(f.file("logs/soft/\(a.key).dat") == dat("title", 2))
+    }
+
+    @Test func スレが1件もない一覧は失敗にしてキャッシュも画面も変えない() async throws {
+        let f = Fixture(); defer { f.clean() }
+        try f.write("cache/soft/subject.txt", subject((a, "old", 1)))
+        for body in ["", "<html>error</html>"] {
+            await f.transport.set(listURL, body)
+            let model = f.model()
+            await model.select(.board(board))
+            #expect(model.threads.map(\.title) == ["old"])
+            #expect(model.notice == "読み込めませんでした（5ch の応答が正しくありません）")
+            #expect(f.file("cache/soft/subject.txt") == subject((a, "old", 1)))
+        }
+    }
+
+    @Test func 板一覧を取ったらお気に入りと選択中の板のサーバー名を合わせる() async throws {
+        let f = Fixture(); defer { f.clean() }
+        let old = Board(name: "board", host: "old.5ch.io", directory: "soft")
+        try StateStore(directory: f.folder).save(AppState(favorites: [old, other]))
+        await f.transport.set(menuURL, menu("board"))
+        await f.transport.hold(menuURL)
+        let model = f.model()
+        let task = Task { await model.start() }
+        await f.transport.waitFor(menuURL)
+        await model.select(.board(old))
+        await f.transport.release(menuURL)
+        await task.value
+        #expect(model.favorites == [board, other])
+        #expect(model.selection == .board(board))
+        model.flush()
+        #expect(try f.state().favorites == [board, other])
+
+        // 変わらなければ保存しない
+        await model.start()
+        #expect(model.saveTask == nil)
+    }
+
+    @Test func 保存済みのスレは板一覧のサーバー名で開く() async throws {
+        let f = Fixture(); defer { f.clean() }
+        let record = ThreadRecord(title: "A", host: "old.5ch.io", lastModified: nil, count: 1, readUpTo: 0,
+                                  openedAt: f.clock.now)
+        try StateStore(directory: f.folder).save(AppState(threads: [a.storageKey: record]))
+        try f.write("logs/soft/\(a.key).dat", dat("A", 1))
+        await f.transport.set(menuURL, menu("board"))
+        await f.transport.set(datURL(a), dat("A", 2))
+        let model = f.model()
+        await model.start()
+        await model.select(.saved)
+        await model.open(a)
+        #expect(await f.transport.requests == [menuURL, datURL(a)])
+        #expect(model.thread?.posts.count == 2)
+    }
 }

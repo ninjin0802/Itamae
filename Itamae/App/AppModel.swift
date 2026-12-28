@@ -102,6 +102,17 @@ struct OpenThread {
         }
     }
 
+    /// 一覧の行を開く。サーバー名は選んでいる板か板一覧のものを使い、板一覧になければ開いたときのもの
+    func open(_ id: ThreadID) async {
+        let host: String? = if case .board(let board) = selection, board.directory == id.board {
+            board.host
+        } else {
+            menuBoard(id.board)?.host ?? state.threads[id.storageKey]?.host
+        }
+        guard let host else { return }
+        await open(id, host: host)
+    }
+
     func open(_ id: ThreadID, host: String) async {
         notice = nil
         let openedAt = now()
@@ -163,10 +174,7 @@ struct OpenThread {
         guard let id = thread?.id, let index = list.firstIndex(where: { $0.id == id }),
               list.indices.contains(index + offset)
         else { return }
-        let next = list[index + offset].id
-        let host: String? = if case .board(let board) = selection { board.host } else { state.threads[next.storageKey]?.host }
-        guard let host else { return }
-        await open(next, host: host)
+        await open(list[index + offset].id)
     }
 
     func draft(for id: ThreadID) -> Draft {
@@ -208,14 +216,36 @@ struct OpenThread {
             let data = try await client.boardMenu()
             categories = try BoardMenuParser.parse(data)
             saveCache(data, "bbsmenu.json")
+            followServers()
         } catch {
             notice = notice ?? Self.message(error)
         }
     }
 
+    // 板のサーバーが引っ越しても読めるように、覚えているサーバー名を板一覧に合わせる
+    private func followServers() {
+        let favorites = state.favorites.map {
+            Board(name: $0.name, host: menuBoard($0.directory)?.host ?? $0.host, directory: $0.directory)
+        }
+        if favorites != state.favorites {
+            state.favorites = favorites
+            changed()
+        }
+        if case .board(let board) = selection, let new = menuBoard(board.directory), new.host != board.host {
+            selection = .board(Board(name: board.name, host: new.host, directory: board.directory))
+        }
+    }
+
+    private func menuBoard(_ directory: String) -> Board? {
+        categories.lazy.flatMap(\.boards).first { $0.directory == directory }
+    }
+
     private func loadList(_ board: Board, manual: Bool) async {
         let request = Request.list(board.directory)
-        var isSelected: Bool { selection == .board(board) }
+        // 読み込み中にサーバー名が変わっても同じ板とみなす
+        var isSelected: Bool {
+            if case .board(let current) = selection { current.directory == board.directory } else { false }
+        }
         guard loading.insert(request).inserted else { return }
         defer { loading.remove(request) }
         let wait = await gate.waitTime(for: request, now: now())
@@ -225,9 +255,11 @@ struct OpenThread {
         }
         do {
             let data = try await client.subjects(of: board)
+            let threads = SubjectParser.parse(data, board: board.directory)
+            guard !threads.isEmpty else { throw FetchError.invalidContent }
             await gate.recordSuccess(request, now: now())
             saveCache(data, "\(board.directory)/subject.txt")
-            if isSelected { listed = SubjectParser.parse(data, board: board.directory) }
+            if isSelected { listed = threads }
         } catch {
             await gate.recordFailure(request, now: now())
             if isSelected { notice = Self.message(error) }
@@ -360,6 +392,7 @@ struct OpenThread {
         case FetchError.http(let status): reason = "\(status)"
         case FetchError.tooLarge: reason = "応答が大きすぎます"
         case FetchError.invalidAddress: reason = "アドレスが正しくありません"
+        case FetchError.invalidContent: reason = "5ch の応答が正しくありません"
         default: reason = error.localizedDescription
         }
         return "読み込めませんでした（\(reason)）"
