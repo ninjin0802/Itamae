@@ -11,11 +11,13 @@ import ItamaeCore
 
     #expect(try store.data(for: first) == nil)
     #expect(try store.totalBytes() == 0)
+    #expect(!store.contains(first))
     try store.removeAll()
 
     try store.save(Data("abc".utf8), for: first)
     try store.save(Data("abcd\n".utf8), for: first)
     try store.save(Data("xy".utf8), for: second)
+    #expect(store.contains(first))
     #expect(try store.data(for: first) == Data("abcd\n".utf8))
     #expect(FileManager.default.fileExists(atPath: folder.appending(path: "logs/soft/1768580567.dat").path))
     #expect(try store.totalBytes() == 7)

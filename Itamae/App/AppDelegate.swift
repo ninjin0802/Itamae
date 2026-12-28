@@ -1,12 +1,24 @@
 import AppKit
+import ItamaeCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) var model: AppModel?
     private var mainWindow: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-        mainWindow = MainWindowController()
+        // テストの土台として起動したときは、利用者の保存データに触れない
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        let model = AppModel(directory: .applicationSupportDirectory.appending(path: "Itamae", directoryHint: .isDirectory),
+                             transport: URLSessionTransport(session: URLSession(configuration: .ephemeral)),
+                             preferences: Preferences(defaults: .standard), version: AppInfo.version, now: { Date() })
+        self.model = model
+        mainWindow = MainWindowController(model: model)
         mainWindow?.showWindow(nil)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.flush()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

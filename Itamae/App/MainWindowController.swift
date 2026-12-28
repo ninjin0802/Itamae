@@ -1,7 +1,10 @@
 import AppKit
 
 final class MainWindowController: NSWindowController {
-    init() {
+    private let model: AppModel
+
+    init(model: AppModel) {
+        self.model = model
         let split = NSSplitViewController()
         let sidebar = NSSplitViewItem(sidebarWithViewController: Self.emptyColumn())
         sidebar.minimumThickness = 170

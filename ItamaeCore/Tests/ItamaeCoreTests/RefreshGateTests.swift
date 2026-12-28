@@ -6,7 +6,7 @@ private let id = ThreadID(board: "soft", key: "1768580567")!
 private let start = Date(timeIntervalSince1970: 1_000_000)
 
 @Test func 成功の後は10秒あける() async {
-    let gate = RefreshGate()
+    let gate = RefreshGate<ThreadID>()
     #expect(await gate.waitTime(for: id, now: start) == 0)
     await gate.recordSuccess(id, now: start)
     #expect(await gate.waitTime(for: id, now: start) == 10)
@@ -16,7 +16,7 @@ private let start = Date(timeIntervalSince1970: 1_000_000)
 }
 
 @Test func 失敗のたびに延ばし成功で戻す() async {
-    let gate = RefreshGate()
+    let gate = RefreshGate<ThreadID>()
     for expected: TimeInterval in [10, 20, 40, 80, 160, 300, 300] {
         await gate.recordFailure(id, now: start)
         #expect(await gate.waitTime(for: id, now: start) == expected)

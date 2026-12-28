@@ -1,0 +1,62 @@
+import Foundation
+import ItamaeCore
+import Observation
+
+@MainActor @Observable final class Preferences {
+    enum Appearance: String, CaseIterable { case auto, light, dark }
+    enum LineSpacing: String, CaseIterable { case narrow, standard, wide }
+    private enum Key: String, CaseIterable {
+        case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort
+    }
+
+    static let fontSizes: ClosedRange<Double> = 10...30
+
+    var appearance: Appearance { didSet { save(appearance.rawValue, .appearance) } }
+    /// nil はシステムフォント
+    var fontName: String? { didSet { save(fontName, .fontName) } }
+    var fontSize: Double {
+        didSet {
+            if fontSize != Self.clamped(fontSize) { fontSize = Self.clamped(fontSize) }
+            save(Self.clamped(fontSize), .fontSize)
+        }
+    }
+    var lineSpacing: LineSpacing { didSet { save(lineSpacing.rawValue, .lineSpacing) } }
+    /// nil は macOS の設定に合わせる
+    var accent: String? { didSet { save(accent, .accent) } }
+    var compactRows: Bool { didSet { save(compactRows, .compactRows) } }
+    var threadSort: ThreadSort { didSet { save(threadSort.rawValue, .threadSort) } }
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        func string(_ key: Key) -> String? { defaults.string(forKey: key.rawValue) }
+        self.defaults = defaults
+        appearance = string(.appearance).flatMap(Appearance.init) ?? .auto
+        fontName = string(.fontName)
+        fontSize = Self.clamped(defaults.object(forKey: Key.fontSize.rawValue) as? Double ?? 15)
+        lineSpacing = string(.lineSpacing).flatMap(LineSpacing.init) ?? .standard
+        accent = string(.accent)
+        compactRows = defaults.bool(forKey: Key.compactRows.rawValue)
+        threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
+    }
+
+    func reset() {
+        Key.allCases.forEach { defaults.removeObject(forKey: $0.rawValue) }
+        let initial = Preferences(defaults: defaults)
+        appearance = initial.appearance
+        fontName = initial.fontName
+        fontSize = initial.fontSize
+        lineSpacing = initial.lineSpacing
+        accent = initial.accent
+        compactRows = initial.compactRows
+        threadSort = initial.threadSort
+    }
+
+    private static func clamped(_ size: Double) -> Double {
+        min(max(size, fontSizes.lowerBound), fontSizes.upperBound)
+    }
+
+    private func save(_ value: Any?, _ key: Key) {
+        defaults.set(value, forKey: key.rawValue)
+    }
+}

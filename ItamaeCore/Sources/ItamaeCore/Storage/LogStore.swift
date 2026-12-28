@@ -11,6 +11,10 @@ public struct LogStore: Sendable {
         do { return try Data(contentsOf: file(id)) } catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
+    public func contains(_ id: ThreadID) -> Bool {
+        FileManager.default.fileExists(atPath: file(id).path)
+    }
+
     public func save(_ data: Data, for id: ThreadID) throws {
         let file = file(id)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

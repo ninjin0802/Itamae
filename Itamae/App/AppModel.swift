@@ -1,0 +1,367 @@
+import Foundation
+import ItamaeCore
+import Observation
+
+enum SidebarItem: Hashable {
+    case saved
+    case board(Board)
+}
+
+struct OpenThread {
+    let id: ThreadID
+    let host: String
+    var title: String
+    var posts: [Post]
+    var firstUnread: Int?
+    var isGone: Bool
+}
+
+/// 画面の状態と操作。遅れて届いた応答は、今も選ばれている板やスレの分だけを画面に出す
+@MainActor @Observable final class AppModel {
+    private enum Request: Hashable, Sendable {
+        case menu
+        case list(String)
+        case thread(ThreadID)
+    }
+
+    private(set) var categories: [BoardCategory] = []
+    private(set) var selection: SidebarItem?
+    private(set) var thread: OpenThread?
+    private(set) var notice: String?
+    var filter = ""
+
+    private var state = AppState()
+    private var listed: [ThreadSummary] = []
+    private var loading: Set<Request> = []
+
+    @ObservationIgnored private(set) var saveTask: Task<Void, Never>?
+    @ObservationIgnored var saveDelay = Duration.seconds(1)
+    @ObservationIgnored private var unsaved = false
+    @ObservationIgnored private var canSave = true
+    @ObservationIgnored private var gone: Set<ThreadID> = []
+
+    private let directory: URL
+    private let client: FiveChClient
+    private let store: StateStore
+    private let logs: LogStore
+    private let gate = RefreshGate<Request>()
+    private let preferences: Preferences
+    private let now: () -> Date
+
+    init(directory: URL, transport: any HTTPTransport, preferences: Preferences, version: String,
+         now: @escaping () -> Date) {
+        self.directory = directory
+        client = FiveChClient(transport: transport, version: version)
+        store = StateStore(directory: directory)
+        logs = LogStore(directory: directory)
+        self.preferences = preferences
+        self.now = now
+        do {
+            state = try store.load()
+        } catch StateError.corrupted(let backup) {
+            notice = StateError.corrupted(backup: backup).localizedDescription
+        } catch let error as StateError {
+            canSave = false
+            notice = error.localizedDescription
+        } catch {
+            // 読めなかっただけのデータを、空の状態で上書きしない
+            canSave = false
+            notice = "保存データを読めませんでした（\(error.localizedDescription)）"
+        }
+    }
+
+    var favorites: [Board] { state.favorites }
+
+    var threads: [ThreadSummary] {
+        // 保存済みは開いた日時の順のまま出す
+        ThreadList.arrange(listed, sort: selection == .saved ? .number : preferences.threadSort,
+                           filter: filter, now: now())
+    }
+
+    var isLoading: Bool {
+        if loading.contains(.menu) { return true }
+        if case .board(let board) = selection, loading.contains(.list(board.directory)) { return true }
+        return thread.map { loading.contains(.thread($0.id)) } ?? false
+    }
+
+    // 起動時の保存データの知らせを消さないよう、ここでは notice を空にしない
+    func start() async {
+        if let data = cache("bbsmenu.json"), let saved = try? BoardMenuParser.parse(data) { categories = saved }
+        await loadMenu()
+    }
+
+    func select(_ item: SidebarItem) async {
+        selection = item
+        notice = nil
+        switch item {
+        case .saved:
+            listed = savedThreads()
+        case .board(let board):
+            listed = cache("\(board.directory)/subject.txt").map { SubjectParser.parse($0, board: board.directory) } ?? []
+            await loadList(board, manual: false)
+        }
+    }
+
+    func open(_ id: ThreadID, host: String) async {
+        notice = nil
+        let openedAt = now()
+        if thread?.id != id {
+            let record = state.threads[id.storageKey]
+            thread = OpenThread(id: id, host: host, title: record?.title ?? "", posts: [], firstUnread: nil,
+                                isGone: gone.contains(id))
+            if record != nil {
+                state.threads[id.storageKey]?.openedAt = openedAt
+                state.threads[id.storageKey]?.host = host
+                changed()
+            }
+            if let data = try? logs.data(for: id) {
+                let log = await Self.parse(data)
+                // 解析の間に別のスレを選んだか、通信の結果が先に出ていれば捨てる
+                if thread?.id == id, thread?.posts.isEmpty == true {
+                    remember(id, host: host, log: log, lastModified: state.threads[id.storageKey]?.lastModified,
+                             openedAt: openedAt)
+                    show(log)
+                }
+            }
+        }
+        await loadThread(id, host: host, openedAt: openedAt, manual: false)
+    }
+
+    func refresh() async {
+        notice = nil
+        if let thread {
+            await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true)
+            return
+        }
+        switch selection {
+        case .board(let board): await loadList(board, manual: true)
+        case .saved: listed = savedThreads()
+        case nil: await loadMenu()
+        }
+    }
+
+    func toggleFavorite(_ board: Board) {
+        if let index = state.favorites.firstIndex(where: { $0.directory == board.directory }) {
+            state.favorites.remove(at: index)
+        } else {
+            state.favorites.append(board)
+        }
+        changed()
+    }
+
+    func markRead(upTo number: Int) {
+        guard let id = thread?.id else { return }
+        let before = state.threads[id.storageKey]?.readUpTo
+        state.markRead(id, upTo: number)
+        if state.threads[id.storageKey]?.readUpTo != before { changed() }
+    }
+
+    func unread(_ summary: ThreadSummary) -> Int? { state.unread(summary) }
+
+    func openAdjacent(_ offset: Int) async {
+        let list = threads
+        guard let id = thread?.id, let index = list.firstIndex(where: { $0.id == id }),
+              list.indices.contains(index + offset)
+        else { return }
+        let next = list[index + offset].id
+        let host: String? = if case .board(let board) = selection { board.host } else { state.threads[next.storageKey]?.host }
+        guard let host else { return }
+        await open(next, host: host)
+    }
+
+    func draft(for id: ThreadID) -> Draft {
+        state.drafts[id.storageKey] ?? Draft(name: "", mail: "", message: "")
+    }
+
+    func setDraft(_ draft: Draft, for id: ThreadID) {
+        let value = draft == Draft(name: "", mail: "", message: "") ? nil : draft
+        guard state.drafts[id.storageKey] != value else { return }
+        state.drafts[id.storageKey] = value
+        changed()
+    }
+
+    func logBytes() -> Int { (try? logs.totalBytes()) ?? 0 }
+
+    func removeLogs() throws {
+        try logs.removeAll()
+        if selection == .saved { listed = [] }
+    }
+
+    func flush() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard unsaved, canSave else { return }
+        do {
+            try store.save(state)
+            unsaved = false
+        } catch {
+            saveFailed(error)
+        }
+    }
+
+    // MARK: - 読み込み
+
+    private func loadMenu() async {
+        guard loading.insert(.menu).inserted else { return }
+        defer { loading.remove(.menu) }
+        do {
+            let data = try await client.boardMenu()
+            categories = try BoardMenuParser.parse(data)
+            saveCache(data, "bbsmenu.json")
+        } catch {
+            notice = notice ?? Self.message(error)
+        }
+    }
+
+    private func loadList(_ board: Board, manual: Bool) async {
+        let request = Request.list(board.directory)
+        var isSelected: Bool { selection == .board(board) }
+        guard loading.insert(request).inserted else { return }
+        defer { loading.remove(request) }
+        let wait = await gate.waitTime(for: request, now: now())
+        guard wait == 0 else {
+            if manual, isSelected { notice = Self.waitMessage(wait) }
+            return
+        }
+        do {
+            let data = try await client.subjects(of: board)
+            await gate.recordSuccess(request, now: now())
+            saveCache(data, "\(board.directory)/subject.txt")
+            if isSelected { listed = SubjectParser.parse(data, board: board.directory) }
+        } catch {
+            await gate.recordFailure(request, now: now())
+            if isSelected { notice = Self.message(error) }
+        }
+    }
+
+    private func loadThread(_ id: ThreadID, host: String, openedAt: Date, manual: Bool) async {
+        let request = Request.thread(id)
+        var isOpen: Bool { thread?.id == id }
+        guard loading.insert(request).inserted else { return }
+        defer { loading.remove(request) }
+        let wait = await gate.waitTime(for: request, now: now())
+        guard wait == 0 else {
+            if manual, isOpen { notice = Self.waitMessage(wait) }
+            return
+        }
+        let cached = (try? logs.data(for: id)).map {
+            CachedDat(data: $0, lastModified: state.threads[id.storageKey]?.lastModified)
+        }
+        do {
+            let result = try await client.dat(host: host, id: id, cached: cached)
+            await gate.recordSuccess(request, now: now())
+            switch result {
+            case .unchanged:
+                break
+            case .gone:
+                gone.insert(id)
+                if isOpen {
+                    thread?.isGone = true
+                    notice = "このスレは過去ログになりました"
+                }
+            case .updated(let dat):
+                let log = await Self.parse(dat.data)
+                var lastModified = dat.lastModified
+                do {
+                    try logs.save(dat.data, for: id)
+                } catch {
+                    // ログがないのに日時だけ覚えると、次の取得で続きが欠ける
+                    lastModified = nil
+                    saveFailed(error)
+                }
+                remember(id, host: host, log: log, lastModified: lastModified, openedAt: openedAt)
+                if isOpen { show(log) }
+            }
+        } catch {
+            await gate.recordFailure(request, now: now())
+            if isOpen { notice = Self.message(error) }
+        }
+    }
+
+    private func show(_ log: ThreadLog) {
+        guard var open = thread else { return }
+        if log.posts.count != open.posts.count {
+            let next = (state.threads[open.id.storageKey]?.readUpTo ?? 0) + 1
+            open.firstUnread = next <= log.posts.count ? next : nil
+        }
+        if !log.title.isEmpty { open.title = log.title }
+        open.posts = log.posts
+        thread = open
+    }
+
+    private func remember(_ id: ThreadID, host: String, log: ThreadLog, lastModified: String?, openedAt: Date) {
+        var record = state.threads[id.storageKey]
+            ?? ThreadRecord(title: log.title, host: host, lastModified: nil, count: 0, readUpTo: 0, openedAt: openedAt)
+        if !log.title.isEmpty { record.title = log.title }
+        record.host = host
+        record.lastModified = lastModified
+        record.count = log.posts.count
+        if state.threads[id.storageKey] != record {
+            state.threads[id.storageKey] = record
+            changed()
+        }
+        if selection == .saved, let index = listed.firstIndex(where: { $0.id == id }) {
+            listed[index] = ThreadSummary(id: id, title: record.title, count: record.count)
+        }
+    }
+
+    private func savedThreads() -> [ThreadSummary] {
+        state.threads.sorted { $0.value.openedAt > $1.value.openedAt }.compactMap { key, record in
+            let parts = key.split(separator: "/").map(String.init)
+            guard parts.count == 2, let id = ThreadID(board: parts[0], key: parts[1]), logs.contains(id) else { return nil }
+            return ThreadSummary(id: id, title: record.title, count: record.count)
+        }
+    }
+
+    @concurrent private nonisolated static func parse(_ data: Data) async -> ThreadLog {
+        DatParser.parse(data)
+    }
+
+    // MARK: - 保存
+
+    private func changed() {
+        unsaved = true
+        guard canSave, saveTask == nil else { return }
+        saveTask = Task {
+            try? await Task.sleep(for: saveDelay)
+            if !Task.isCancelled { flush() }
+        }
+    }
+
+    private func cache(_ path: String) -> Data? {
+        try? Data(contentsOf: directory.appending(path: "cache/\(path)"))
+    }
+
+    private func saveCache(_ data: Data, _ path: String) {
+        let file = directory.appending(path: "cache/\(path)")
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+        } catch {
+            saveFailed(error)
+        }
+    }
+
+    // MARK: - 知らせる文
+
+    private func saveFailed(_ error: any Error) {
+        notice = "保存できませんでした（\(error.localizedDescription)）"
+    }
+
+    private static func waitMessage(_ wait: TimeInterval) -> String {
+        "あと \(Int(wait.rounded(.up))) 秒で更新できます"
+    }
+
+    private static func message(_ error: any Error) -> String {
+        let reason: String
+        switch error {
+        case let error as URLError where error.code == .notConnectedToInternet: return "インターネットに接続できません"
+        case let error as URLError: reason = "\(error.code.rawValue)"
+        case FetchError.http(let status): reason = "\(status)"
+        case FetchError.tooLarge: reason = "応答が大きすぎます"
+        case FetchError.invalidAddress: reason = "アドレスが正しくありません"
+        default: reason = error.localizedDescription
+        }
+        return "読み込めませんでした（\(reason)）"
+    }
+}
