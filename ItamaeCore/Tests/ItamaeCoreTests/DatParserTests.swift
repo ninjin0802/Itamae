@@ -46,3 +46,7 @@ private func parse(_ text: String) -> ThreadLog { DatParser.parse(CP932.encode(t
     #expect(log.posts == [Post(number: 1, name: "ﾟ名", mail: "ﾞ", date: "ﾟ日", id: "a", rawBody: "ﾟ本文")])
     #expect(HTMLText.plain("a<br>ﾟ<b>ﾞ&amp;ﾟ") == "a\nﾟﾞ&ﾟ")
 }
+
+@Test func メール欄の文字参照を戻す() {
+    #expect(parse("名<>a&amp;b<>日<>本文<>題\n").posts.first?.mail == "a&b")
+}

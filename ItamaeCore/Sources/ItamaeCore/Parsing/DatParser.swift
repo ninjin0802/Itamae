@@ -25,7 +25,7 @@ public enum DatParser {
                 if !value.isEmpty { id = String(value) }
                 date = date[..<range.lowerBound]
             }
-            return Post(number: index + 1, name: HTMLText.plain(fields[0]), mail: fields[1],
+            return Post(number: index + 1, name: HTMLText.plain(fields[0]), mail: HTMLText.unescape(fields[1]),
                         date: date.trimmingCharacters(in: .whitespaces), id: id, rawBody: fields[3])
         }
         return ThreadLog(title: title, posts: posts)
