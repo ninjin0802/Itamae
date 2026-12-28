@@ -29,6 +29,7 @@ struct OpenThread {
     private(set) var thread: OpenThread?
     private(set) var notice: String?
     var filter = ""
+    private var failure: (message: String, request: Request)?
 
     private var state = AppState()
     private var listed: [ThreadSummary] = []
@@ -82,6 +83,24 @@ struct OpenThread {
         if loading.contains(.menu) { return true }
         if case .board(let board) = selection, loading.contains(.list(board.directory)) { return true }
         return thread.map { loading.contains(.thread($0.id)) } ?? false
+    }
+
+    /// 今の知らせが通信の失敗なら、同じものを取り直せる
+    var canRetry: Bool { notice != nil && notice == failure?.message }
+
+    func dismissNotice() { notice = nil }
+
+    func retry() async {
+        guard let request = failure?.request else { return }
+        notice = nil
+        switch request {
+        case .menu:
+            await loadMenu()
+        case .list:
+            if case .board(let board) = selection { await loadList(board, manual: true) }
+        case .thread:
+            if let thread { await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true) }
+        }
     }
 
     // 起動時の保存データの知らせを消さないよう、ここでは notice を空にしない
@@ -169,6 +188,8 @@ struct OpenThread {
 
     func unread(_ summary: ThreadSummary) -> Int? { state.unread(summary) }
 
+    func momentum(_ summary: ThreadSummary) -> Int { Int(summary.momentum(now: now()).rounded()) }
+
     func openAdjacent(_ offset: Int) async {
         let list = threads
         guard let id = thread?.id, let index = list.firstIndex(where: { $0.id == id }),
@@ -218,7 +239,8 @@ struct OpenThread {
             saveCache(data, "bbsmenu.json")
             followServers()
         } catch {
-            notice = notice ?? Self.message(error)
+            // 起動時の保存データの知らせは残す
+            if notice == nil { fail(.menu, error) }
         }
     }
 
@@ -262,7 +284,7 @@ struct OpenThread {
             if isSelected { listed = threads }
         } catch {
             await gate.recordFailure(request, now: now())
-            if isSelected { notice = Self.message(error) }
+            if isSelected { fail(request, error) }
         }
     }
 
@@ -306,7 +328,7 @@ struct OpenThread {
             }
         } catch {
             await gate.recordFailure(request, now: now())
-            if isOpen { notice = Self.message(error) }
+            if isOpen { fail(request, error) }
         }
     }
 
@@ -375,6 +397,12 @@ struct OpenThread {
     }
 
     // MARK: - 知らせる文
+
+    private func fail(_ request: Request, _ error: any Error) {
+        let message = Self.message(error)
+        notice = message
+        failure = (message, request)
+    }
 
     private func saveFailed(_ error: any Error) {
         notice = "保存できませんでした（\(error.localizedDescription)）"

@@ -9,12 +9,14 @@ import ItamaeCore
         NSApp.mainMenu = makeMainMenu()
         // テストの土台として起動したときは、利用者の保存データに触れない
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        let preferences = Preferences(defaults: .standard)
         let model = AppModel(directory: .applicationSupportDirectory.appending(path: "Itamae", directoryHint: .isDirectory),
                              transport: URLSessionTransport(session: URLSession(configuration: .ephemeral)),
-                             preferences: Preferences(defaults: .standard), version: AppInfo.version, now: { Date() })
+                             preferences: preferences, version: AppInfo.version, now: { Date() })
         self.model = model
-        mainWindow = MainWindowController(model: model)
+        mainWindow = MainWindowController(model: model, preferences: preferences)
         mainWindow?.showWindow(nil)
+        mainWindow?.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -42,7 +44,11 @@ import ItamaeCore
             .separator(),
             item("いたまえを終了", #selector(NSApplication.terminate(_:)), "q"),
         ])
-        add("ファイル", [item("閉じる", #selector(NSWindow.performClose(_:)), "w")])
+        add("ファイル", [
+            item("お気に入りに追加", #selector(MainWindowController.toggleFavorite(_:)), "d"),
+            .separator(),
+            item("閉じる", #selector(NSWindow.performClose(_:)), "w"),
+        ])
         add("編集", [
             item("取り消す", Selector(("undo:")), "z"),
             item("やり直す", Selector(("redo:")), "Z"),

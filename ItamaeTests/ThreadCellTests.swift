@@ -1,0 +1,128 @@
+import AppKit
+import ItamaeCore
+import Testing
+@testable import Itamae
+
+private let a = ThreadID(board: "soft", key: "1700000001")!
+private let b = ThreadID(board: "soft", key: "1700000002")!
+private let board = Board(name: "board", host: "egg.5ch.io", directory: "soft")
+
+private actor ListTransport: HTTPTransport {
+    private var list = ""
+    private(set) var requests: [String] = []
+
+    func set(_ lines: [(ThreadID, String, Int)]) {
+        list = lines.map { "\($0.0.key).dat<>\($0.1) (\($0.2))\n" }.joined()
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!.absoluteString
+        requests.append(url)
+        let menu = #"{"menu_list":[{"category_name":"c","category_content":[{"board_name":"board","url":"https://egg.5ch.io/soft/"}]}]}"#
+        let body = url.hasSuffix("bbsmenu.json") ? menu : url.hasSuffix("subject.txt") ? list : "name<><>date<>body<>title\n"
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+        return (Data(body.utf8), response)
+    }
+}
+
+@MainActor struct ThreadCellTests {
+    @Test func 行の文字列と読み上げ() {
+        let row = ThreadRow(id: a, title: "タイトル", count: 13, momentum: 86, unread: 3)
+        #expect(row.detail == "13レス　勢い 86")
+        #expect(row.badge == "+3")
+        #expect(row.spoken == "タイトル、13レス、新着3件")
+
+        let cell = ThreadCellView()
+        cell.show(row, compact: false)
+        #expect(cell.accessibilityLabel() == "タイトル、13レス、新着3件")
+        #expect(cell.title.maximumNumberOfLines == 2)
+        #expect(cell.badge.stringValue == "+3")
+
+        cell.show(ThreadRow(id: a, title: "タイトル", count: 13, momentum: 86, unread: 0), compact: true)
+        #expect(cell.accessibilityLabel() == "タイトル、13レス")
+        #expect(cell.title.maximumNumberOfLines == 1)
+        #expect(cell.badge.stringValue.isEmpty)
+    }
+
+    @Test func 一覧が更新されて行が動いても選んだスレを保ち開き直さない() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let suite = "ItamaeTests.\(UUID().uuidString)"
+        let preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
+        preferences.threadSort = .number
+        let transport = ListTransport()
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let model = AppModel(directory: folder, transport: transport, preferences: preferences, version: "0.1.0",
+                             now: { now })
+        defer {
+            model.flush()
+            try? FileManager.default.removeItem(at: folder)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let list = ThreadListViewController(model: model, preferences: preferences)
+        list.loadViewIfNeeded()
+        try await wait { list.placeholder.stringValue == "左の一覧から板を選んでください" }
+
+        await transport.set([(a, "A", 1), (b, "B", 1)])
+        await model.select(.board(board))
+        try await wait { list.rows.map(\.id) == [a, b] }
+        #expect(list.placeholder.isHidden)
+        list.view.frame = NSRect(x: 0, y: 0, width: 310, height: 60)
+        list.view.layoutSubtreeIfNeeded()
+        let clip = try #require(list.table.enclosingScrollView?.contentView)
+        clip.scroll(to: NSPoint(x: 0, y: 20))
+
+        // 利用者の操作で選ぶと開く
+        list.table.selectRowIndexes([1], byExtendingSelection: false)
+        try await wait { model.thread?.title == "title" }
+
+        await transport.set([(b, "B", 2), (a, "A", 1)])
+        now += 11
+        await model.select(.board(board))
+        try await wait { list.rows.map(\.id) == [b, a] }
+        #expect(list.table.selectedRow == 0)
+        #expect(clip.bounds.origin.y == 20)
+        #expect(await transport.requests.filter { $0.hasSuffix(".dat") }.count == 1)
+    }
+
+    @Test func お気に入りと板一覧の同じ板は選んだほうの行を保つ() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let suite = "ItamaeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set(["category/c"], forKey: "expandedCategories")
+        let model = AppModel(directory: folder, transport: ListTransport(), preferences: Preferences(defaults: defaults),
+                             version: "0.1.0", now: { Date() })
+        defer {
+            model.flush()
+            try? FileManager.default.removeItem(at: folder)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let sidebar = SidebarViewController(model: model, defaults: defaults)
+        sidebar.loadViewIfNeeded()
+        await model.start()
+        // 見出し3つ、案内、読んだスレ、分類、板
+        try await wait { sidebar.outline.numberOfRows == 7 }
+
+        let menu = NSMenu()
+        sidebar.fill(menu, row: 6)
+        #expect(menu.items.map(\.title) == ["お気に入りに追加"])
+        sidebar.outline.selectRowIndexes([6], byExtendingSelection: false)
+        try await wait { model.selection == .board(board) }
+        model.toggleFavorite(board)
+        // 案内の行がお気に入りの行に入れ替わり、選択は板一覧の行に残る
+        try await wait {
+            sidebar.fill(menu, row: 1)
+            return menu.items.map(\.title) == ["お気に入りから外す"]
+        }
+        #expect(sidebar.outline.selectedRow == 6)
+
+        sidebar.outline.selectRowIndexes([1], byExtendingSelection: false)
+        await model.select(.saved)
+        await model.select(.board(board))
+        try await wait { sidebar.outline.selectedRow == 1 }
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+}

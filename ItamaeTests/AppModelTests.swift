@@ -501,4 +501,28 @@ private func dat(_ title: String, _ count: Int) -> String {
         #expect(await f.transport.requests == [menuURL, datURL(a)])
         #expect(model.thread?.posts.count == 2)
     }
+
+    @Test func 知らせは閉じられ通信の失敗だけ再読み込みできる() async {
+        let f = Fixture(); defer { f.clean() }
+        let model = f.model()
+        await model.select(.board(board))
+        #expect(model.canRetry)
+        model.dismissNotice()
+        #expect(model.notice == nil && !model.canRetry)
+
+        f.clock.now += 3600
+        await model.refresh()
+        // スレを開いていても、失敗した一覧を取り直す
+        await f.transport.set(datURL(a), dat("A", 1))
+        await model.open(a, host: board.host)
+        #expect(!model.canRetry)
+        f.clock.now += 3600
+        await model.select(.board(board))
+        await f.transport.set(listURL, subject((a, "A", 1)))
+        f.clock.now += 3600
+        await model.retry()
+        #expect(model.threads.map(\.title) == ["A"])
+        #expect(model.notice == nil && !model.canRetry)
+    }
+
 }
