@@ -132,6 +132,9 @@
   - 206 で `\n` 以外の始まり、または 416 → `Range` と `If-Modified-Since` なしで1回だけ取り直す
   - 200 → 置き換え。304 → `.unchanged`。404 と 410 → `.gone`。503 → `.http(503)` を throw
   - 応答が 16 MB を超えたら `.tooLarge`
+  - dat の応答の `url` のパスが要求と違う（転送された） → `.gone`。板一覧とスレ一覧で同じことが起きたら `.http(<状態番号>)` を throw
+  - 要求の `cachePolicy` は `.reloadIgnoringLocalCacheData`（304 と 206 を自分で扱うため）
+  - 名乗りは `enum UserAgent { static func string(version: String) -> String }`（internal）にまとめ、Task 7 でも使う
   - RefreshGate: 成功後 10 秒、失敗のたびに 10→20→40 秒、上限 300 秒。成功で 10 秒に戻る
 - [ ] **Step 2:** 失敗を確かめる → **Step 3:** 実装する → **Step 4:** 通ることを確かめる
 - [ ] **Step 5:** `git commit -m "5ch からの取得と続きの取得を追加"`
