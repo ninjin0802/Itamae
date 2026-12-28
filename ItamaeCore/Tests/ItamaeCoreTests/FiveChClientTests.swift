@@ -181,3 +181,10 @@ func 対象外のホストとは通信しない(host: String) async throws {
     let client = FiveChClient(transport: FakeTransport([list]), version: "0.1.0")
     await #expect(throws: FetchError.http(200)) { try await client.subjects(of: board) }
 }
+
+@Test(arguments: [301, 302, 307, 308]) func 従わなかった転送はスレがなくなった扱い(status: Int) async throws {
+    #expect(try await fetch([Reply(status: status)]).0 == .gone)
+    #expect(try await fetch([Reply(status: status)], cached: nil).0 == .gone)
+    let client = FiveChClient(transport: FakeTransport([Reply(status: status)]), version: "0.1.0")
+    await #expect(throws: FetchError.http(status)) { try await client.subjects(of: board) }
+}

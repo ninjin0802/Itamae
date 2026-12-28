@@ -126,3 +126,14 @@ private func expectHeaders(_ request: URLRequest) {
     #expect(await poster(transport).confirm(form) == .failure(message: "書き込めませんでした"))
     #expect(await transport.requests.isEmpty)
 }
+
+@Test(arguments: [302, 307]) func POSTの転送は不明で送り直さない(status: Int) async throws {
+    let transport = FakeTransport([threadPage(), .page("<title>書きこみました。</title>", status: status)])
+    #expect(try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) == .unknown)
+    #expect(await transport.posts.count == 1)
+}
+
+@Test func フォーム取得の転送はthrowする() async {
+    let transport = FakeTransport([.page("", status: 302)])
+    await #expect(throws: FetchError.http(302)) { try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) }
+}

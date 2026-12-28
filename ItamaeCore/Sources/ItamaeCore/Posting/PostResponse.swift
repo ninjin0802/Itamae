@@ -12,7 +12,7 @@ public enum PostResponse {
     static let failed = "書き込めませんでした"
 
     public static func parse(_ data: Data, status: Int, pageURL: URL) -> PostOutcome {
-        if status >= 500 { return .unknown }
+        if status >= 500 || (300..<400).contains(status) { return .unknown }
         let html = CP932.decode(data)
 
         // 本文には利用者や他人の言葉が入るので、判定はタイトルと 2ch_X の目印だけで行う

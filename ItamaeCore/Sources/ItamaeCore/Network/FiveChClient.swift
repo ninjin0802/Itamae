@@ -89,7 +89,7 @@ public struct FiveChClient: Sendable {
         switch response.statusCode {
         case 200: .updated(CachedDat(data: body, lastModified: response.value(forHTTPHeaderField: "Last-Modified")))
         case 304: .unchanged
-        case 404, 410: .gone
+        case 300..<400, 404, 410: .gone
         default: throw FetchError.http(response.statusCode)
         }
     }
