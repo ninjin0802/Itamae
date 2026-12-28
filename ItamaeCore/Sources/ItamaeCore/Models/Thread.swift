@@ -1,0 +1,42 @@
+import Foundation
+
+public struct ThreadID: Codable, Hashable, Sendable {
+    public let board, key: String
+
+    // URL や保存先の組み立てに使うので、記号は通さない
+    public init?(board: String, key: String) {
+        guard board.wholeMatch(of: /[A-Za-z0-9_\-]+/) != nil, key.wholeMatch(of: /[0-9]{9,10}/) != nil else { return nil }
+        self.board = board
+        self.key = key
+    }
+
+    // 自動生成の init(from:) は検査を通らない
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        guard let id = ThreadID(board: try values.decode(String.self, forKey: .board),
+                                key: try values.decode(String.self, forKey: .key))
+        else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "スレの識別子が不正です"))
+        }
+        self = id
+    }
+
+    public var createdAt: Date { Date(timeIntervalSince1970: TimeInterval(key)!) }
+}
+
+public struct ThreadSummary: Hashable, Sendable {
+    public let id: ThreadID
+    public let title: String
+    public let count: Int
+
+    public init(id: ThreadID, title: String, count: Int) {
+        self.id = id
+        self.title = title
+        self.count = count
+    }
+
+    /// 1日あたりのレス数
+    public func momentum(now: Date) -> Double {
+        Double(count) * 86400 / max(now.timeIntervalSince(id.createdAt), 60)
+    }
+}
