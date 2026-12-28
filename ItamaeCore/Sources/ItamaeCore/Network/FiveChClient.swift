@@ -30,7 +30,7 @@ enum UserAgent {
 }
 
 public struct FiveChClient: Sendable {
-    private static let limit = 16 * 1024 * 1024
+    static let limit = 16 * 1024 * 1024
 
     private let transport: any HTTPTransport
     private let version: String
