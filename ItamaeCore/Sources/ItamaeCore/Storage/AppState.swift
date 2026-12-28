@@ -1,0 +1,77 @@
+import Foundation
+
+public struct Draft: Codable, Hashable, Sendable {
+    public var name, mail, message: String
+
+    public init(name: String, mail: String, message: String) {
+        self.name = name
+        self.mail = mail
+        self.message = message
+    }
+}
+
+public struct ThreadRecord: Codable, Hashable, Sendable {
+    public var title: String
+    public var host: String
+    public var lastModified: String?
+    public var count: Int
+    public var readUpTo: Int
+    public var openedAt: Date
+
+    public init(title: String, host: String, lastModified: String?, count: Int, readUpTo: Int, openedAt: Date) {
+        self.title = title
+        self.host = host
+        self.lastModified = lastModified
+        self.count = count
+        self.readUpTo = readUpTo
+        self.openedAt = openedAt
+    }
+}
+
+public struct AppState: Codable, Hashable, Sendable {
+    public static let currentVersion = 1
+
+    public var schemaVersion: Int
+    public var favorites: [Board]
+    /// キーは `ThreadID.storageKey`
+    public var threads: [String: ThreadRecord]
+    /// キーは `ThreadID.storageKey`
+    public var drafts: [String: Draft]
+
+    public init(schemaVersion: Int = AppState.currentVersion, favorites: [Board] = [],
+                threads: [String: ThreadRecord] = [:], drafts: [String: Draft] = [:]) {
+        self.schemaVersion = schemaVersion
+        self.favorites = favorites
+        self.threads = threads
+        self.drafts = drafts
+    }
+
+    // 保存されていた値は URL や保存先の組み立てに使うので、読むときに検査する
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(schemaVersion: try values.decode(Int.self, forKey: .schemaVersion),
+                  favorites: try values.decode([Board].self, forKey: .favorites),
+                  threads: try values.decode([String: ThreadRecord].self, forKey: .threads),
+                  drafts: try values.decode([String: Draft].self, forKey: .drafts))
+        guard favorites.allSatisfy({ isFiveChHost($0.host) && isBoardDirectory($0.directory) }),
+              threads.keys.allSatisfy(Self.isStorageKey), drafts.keys.allSatisfy(Self.isStorageKey)
+        else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "保存された板やスレが不正です"))
+        }
+    }
+
+    private static func isStorageKey(_ key: String) -> Bool {
+        let parts = key.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 2 && ThreadID(board: String(parts[0]), key: String(parts[1])) != nil
+    }
+
+    public mutating func markRead(_ id: ThreadID, upTo: Int) {
+        guard let record = threads[id.storageKey] else { return }
+        threads[id.storageKey]?.readUpTo = max(record.readUpTo, min(upTo, record.count))
+    }
+
+    /// 一度も開いていないスレは nil
+    public func unread(_ summary: ThreadSummary) -> Int? {
+        threads[summary.id.storageKey].map { max(summary.count - $0.readUpTo, 0) }
+    }
+}

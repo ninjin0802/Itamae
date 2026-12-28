@@ -20,6 +20,9 @@ public struct ThreadID: Codable, Hashable, Sendable {
         self = id
     }
 
+    /// 保存するときのキー
+    public var storageKey: String { "\(board)/\(key)" }
+
     public var createdAt: Date { Date(timeIntervalSince1970: TimeInterval(key)!) }
 }
 
