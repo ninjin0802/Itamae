@@ -337,6 +337,7 @@ import Testing
         try await s.open(viewA, count: 30)
         s.controller.follow()
         if unread {
+            s.model.markRead(upTo: 30)
             await s.transport.set(datURL(viewA), dat(40))
             s.now += 11
             await s.model.refresh()
@@ -433,6 +434,17 @@ import Testing
         let y = s.y
         finish?()
         #expect(!s.controller.isFollowing && stopped && s.y == y)
+    }
+
+    // 長いスレでは、動きの途中で高さの見積もりが変わり、目標からずれて終わることがある
+    @Test func 動きがずれた位置で終わっても末尾へ直す() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        s.controller.animate = { scroll, y, done in
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y / 2))
+            done()
+        }
+        try await arrive(s)
+        #expect(s.controller.isFollowing && abs(s.y - bottom(s)) < 1, "\(s.y) \(bottom(s))")
     }
 
     @Test func 移っている途中でもう一度押すとその場で止まる() async throws {

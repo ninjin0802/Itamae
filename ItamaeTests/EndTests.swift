@@ -125,3 +125,39 @@ extension CardDrawTests {
         #expect(found.stray == 0 && found.text > 0)
     }
 }
+
+extension CardDrawTests {
+    // 末尾から開くと、上の高さは見積もりのまま。長いレスが前と後ろのどちらに偏っていても末尾に着く
+    @Test(arguments: [0, 1, 2]) func 途中から追いかけても末尾に着く(shape: Int) async throws {
+        let s = shown(); defer { s.window.orderOut(nil); s.clean() }
+        let long = String(repeating: "長い本文を折り返させて、見積もりと実際の高さをずらします。", count: 12)
+        func thread(_ count: Int) -> String {
+            shape == 0 ? self.thread(count) : dat(count) { ($0 < 700) == (shape == 1) ? long : "本文\($0)" }
+        }
+        await s.transport.set(datURL(viewA), thread(1000))
+        await s.transport.set(datURL(viewB), dat(2))
+        try await s.open(viewA, count: 1000)
+        s.model.markRead(upTo: 1000)
+        try await s.open(viewB, count: 2)
+        try await s.open(viewA, count: 1000)
+        try await settle(s)
+        s.controller.reducesMotion = { false }
+        func gap() -> CGFloat {
+            s.controller.cards.last.map { $0.number == s.controller.ranges.count ? $0.rect.maxY + 22 - s.y - s.height : .infinity } ?? .infinity
+        }
+        for round in 0..<3 {
+            for _ in 0...round * 4 { wheel(s, 600); try await settle(s) }
+            s.controller.follow()
+            try await settle(s)
+            #expect(abs(gap()) < 2 && s.controller.isFollowing, "\(round): \(gap()) \(s.controller.cards.last?.number ?? 0)")
+        }
+        for count in [1001, 1040] {
+            await s.transport.set(datURL(viewA), thread(count))
+            s.now += 11
+            await s.model.refresh()
+            try await s.wait { s.controller.ranges.count == count }
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(abs(gap()) < 2 && s.controller.isFollowing, "\(count): \(gap())")
+        }
+    }
+}

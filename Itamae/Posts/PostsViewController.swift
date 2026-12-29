@@ -534,7 +534,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             openedAt = nil
         } else {
             restore(anchor)
-            if follows || jumpsToEnd { scrollToEnd() }
+            if jumpsToEnd { move { [self] in endTop() } } else if follows { scrollToEnd() }
         }
         jumpsToEnd = false
         scheduleRead()
@@ -584,18 +584,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     func jumpToEnd() {
         // ツリーを出している間は、番号順の組み直し（`show`）の後で移る
-        if isTree, !posts.isEmpty { jumpsToEnd = true } else { scrollToEnd() }
+        if isTree, !posts.isEmpty { jumpsToEnd = true } else { move { [self] in endTop() } }
     }
 
     private func scrollToEnd() {
         guard !reducesMotion(), let end = endTop() else { return move { [self] in endTop() } }
-        let y = clamped(end), wasFollowing = isFollowing
         isAnimating = true
-        animate(scroll, y) { [weak self] in
-            // 動いている間に利用者が動かすか止めるかしていれば、引き戻さない
-            guard let self else { return }
+        animate(scroll, clamped(end)) { [weak self] in
+            // 利用者が動かすか止めるかしていれば引き戻さない。見積もりが変わって目標からずれただけなら直す
+            guard let self, isAnimating else { return }
             isAnimating = false
-            guard isFollowing == wasFollowing, abs(clip.bounds.minY - y) < 1 else { return }
             move { [self] in endTop() }
         }
     }
@@ -769,6 +767,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             // TextKit は画面の外の配置を捨てることがある
             if target() == nil { finishLayout() }
             guard let y = target() else { return }
+            // 見積もりで低くなった高さに頭を押さえられないよう、今の末尾に合わせてから移る
+            if y > clamped(y) { fitHeight() }
             scrollTo(y)
             layout.textViewportLayoutController.layoutViewport()
             fitViewport()
