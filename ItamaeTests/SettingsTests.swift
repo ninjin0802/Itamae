@@ -184,7 +184,7 @@ import Testing
         #expect(button.width >= c.uninstall.intrinsicContentSize.width)
     }
 
-    @Test func クレジットの文字列() {
+    @Test func クレジットの文字列() throws {
         let c = CreditsWindowController()
         func strings(_ view: NSView) -> [String] {
             let own = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title
@@ -192,15 +192,27 @@ import Testing
         }
         let all = strings(c.window!.contentView!).joined(separator: "\n")
         for text in [AppInfo.displayVersion, "いたまえ", "MIT License", "Copyright (c) 2026 ninjin",
-                     "5ちゃんねる公式のアプリではありません"] {
+                     "5ちゃんねる公式のアプリではありません",
+                     "PINKちゃんねる（BBSPINK）の公式アプリでもありません", "http://www.bbspink.com/"] {
             #expect(all.contains(text), "\(text)")
+        }
+
+        // どの行も、窓の左右の端に接しない
+        let stack = try #require(c.window!.contentView as? NSStackView)
+        stack.layoutSubtreeIfNeeded()
+        for view in stack.arrangedSubviews {
+            let frame = view.alignmentRect(forFrame: view.frame)
+            #expect(frame.minX >= 20 && frame.maxX <= stack.bounds.width - 20, "\(view)")
         }
 
         var opened: [String] = []
         c.openURL = { opened.append($0.absoluteString) }
         c.source.performClick(nil)
         c.issues.performClick(nil)
-        #expect(opened == ["https://github.com/ninjin0802/Itamae", "https://github.com/ninjin0802/Itamae/issues"])
+        c.pink.performClick(nil)
+        #expect(c.pink.title.contains("PINKちゃんねる"))
+        #expect(opened == ["https://github.com/ninjin0802/Itamae", "https://github.com/ninjin0802/Itamae/issues",
+                           "http://www.bbspink.com/"])
     }
 }
 
