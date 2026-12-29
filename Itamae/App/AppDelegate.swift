@@ -7,6 +7,7 @@ import ItamaeCore
     private var preferences: Preferences?
     private var settingsWindow: SettingsWindowController?
     private lazy var creditsWindow = CreditsWindowController()
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -52,6 +53,10 @@ import ItamaeCore
         creditsWindow.showWindow(nil)
     }
 
+    @objc func openReleases(_ sender: Any?) {
+        openURL(CreditsWindowController.repository.appending(path: "releases"))
+    }
+
     // xib を使わないので、Mac 標準のキー（⌘Q ⌘W ⌘C ⌘A など）もここで用意する
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
@@ -69,6 +74,7 @@ import ItamaeCore
         func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt16(key))!) }
         add("いたまえ", [
             item("いたまえについて", #selector(openAbout(_:)), ""),
+            item("新しい版を確かめる…", #selector(openReleases(_:)), ""),
             .separator(),
             item("設定…", #selector(openSettings(_:)), ","),
             .separator(),

@@ -1,7 +1,7 @@
 import AppKit
 
 final class CreditsWindowController: NSWindowController {
-    private static let repository = URL(string: "https://github.com/ninjin0802/Itamae")!
+    static let repository = URL(string: "https://github.com/ninjin0802/Itamae")!
 
     let source = NSButton(title: "ソースコード", target: nil, action: nil)
     let issues = NSButton(title: "不具合の報告", target: nil, action: nil)
