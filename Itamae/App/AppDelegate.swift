@@ -86,6 +86,7 @@ import ItamaeCore
             item("書き込む", #selector(MainWindowController.openCompose(_:)), "n"),
             item("新しいスレを立てる…", #selector(MainWindowController.openNewThread(_:)), "N"),
             item("送信", #selector(MainWindowController.submitPost(_:)), "\r"),
+            item("新しいタブ", #selector(MainWindowController.newTab(_:)), "t"),
             .separator(),
             item("お気に入りに追加", #selector(MainWindowController.toggleFavorite(_:)), "d"),
             .separator(),
@@ -118,6 +119,10 @@ import ItamaeCore
             .separator(),
             item("前のスレ", #selector(MainWindowController.previousThread(_:)), "["),
             item("次のスレ", #selector(MainWindowController.nextThread(_:)), "]"),
+            .separator(),
+            item("次のタブ", #selector(MainWindowController.nextTab(_:)), "\t", .control),
+            // ⇧Tab の文字は、Tab ではなく BackTab になる
+            item("前のタブ", #selector(MainWindowController.previousTab(_:)), "\u{19}", [.control, .shift]),
             .separator(),
             item("次のレス（J）", #selector(MainWindowController.nextPost(_:)), ""),
             item("前のレス（K）", #selector(MainWindowController.previousPost(_:)), ""),

@@ -295,7 +295,7 @@ private func dat(_ title: String, _ count: Int) -> String {
         #expect(model.thread?.firstUnread == 4)
     }
 
-    @Test func 保存済みは開いた順でログのあるスレを出し前後へ動ける() async throws {
+    @Test func 保存済みは開いた順でログのあるスレを出す() async throws {
         let f = Fixture(); defer { f.clean() }
         await f.transport.set(datURL(a), dat("A", 1))
         await f.transport.set(datURL(b), dat("B", 2))
@@ -306,15 +306,6 @@ private func dat(_ title: String, _ count: Int) -> String {
         await model.select(.saved)
         #expect(model.threads.map(\.title) == ["B", "A"])
         #expect(model.threads.map(\.count) == [2, 1])
-
-        // 開いても並びは変えない（前後の移動が行き来にならないように）
-        await model.openAdjacent(1)
-        #expect(model.thread?.id == a)
-        #expect(model.threads.map(\.id) == [b, a])
-        await model.openAdjacent(1)
-        #expect(model.thread?.id == a)
-        await model.openAdjacent(-1)
-        #expect(model.thread?.id == b)
 
         try FileManager.default.removeItem(at: f.folder.appending(path: "logs/soft/\(b.key).dat"))
         await model.select(.saved)

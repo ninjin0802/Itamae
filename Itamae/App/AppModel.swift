@@ -18,6 +18,33 @@ struct OpenThread {
     var isAutoUpdate = false
 }
 
+/// タブ1つ。解析したレスは持たず、見せているタブの中身は `AppModel.thread` にある
+struct ThreadTab {
+    let key = UUID()
+    /// nil は、まだ何も開いていない空のタブ
+    var id: ThreadID?
+    var host, title: String
+    /// 開いたスレの順と、今いる位置。保存しない
+    var history: [(id: ThreadID, host: String)]
+    var position = 0
+
+    init(id: ThreadID, host: String, title: String = "") {
+        self.id = id
+        self.host = host
+        self.title = title
+        history = [(id, host)]
+    }
+
+    init() {
+        host = ""
+        title = "新しいタブ"
+        history = []
+    }
+}
+
+/// 読んでいた位置。画素ではなく、一番上のレスの番号とずれ
+typealias ReadingPosition = (number: Int, gap: CGFloat)
+
 enum PostingState: Equatable {
     case idle
     case sending
@@ -61,9 +88,14 @@ enum PostingState: Equatable {
     private(set) var categories: [BoardCategory] = []
     private(set) var selection: SidebarItem?
     private(set) var thread: OpenThread?
-    /// 開いたスレの順と、今いる位置。保存しない
-    private var history: [(id: ThreadID, host: String)] = []
-    private var position = -1
+    static let tabLimit = 20
+    private(set) var tabs: [ThreadTab] = []
+    private(set) var tabIndex = 0
+    var tab: ThreadTab? { tabs.indices.contains(tabIndex) ? tabs[tabIndex] : nil }
+    /// 空のタブを出す前に見ていたタブ。空のタブは保存しないので、代わりにこれを選んでいたことにする
+    @ObservationIgnored private var beforeEmpty: UUID?
+    /// キーは `ThreadTab.key`。画面の状態なので、観測も保存もしない
+    @ObservationIgnored private(set) var positions: [UUID: ReadingPosition] = [:]
     private(set) var notice: String?
     var filter = ""
     private var failure: (message: String, request: Request)?
@@ -120,6 +152,10 @@ enum PostingState: Equatable {
             canSave = false
             notice = "保存データを読めませんでした（\(error.localizedDescription)）"
         }
+        tabs = (state.tabs ?? []).prefix(Self.tabLimit).compactMap { saved in
+            Self.threadID(saved.thread).map { ThreadTab(id: $0, host: saved.host, title: saved.title) }
+        }
+        tabIndex = max(0, min(state.selectedTab ?? 0, tabs.count - 1))
     }
 
     var favorites: [Board] { state.favorites }
@@ -175,28 +211,141 @@ enum PostingState: Equatable {
     }
 
     /// 一覧の行を開く。サーバー名は選んでいる板か板一覧のものを使い、板一覧になければ開いたときのもの
-    func open(_ id: ThreadID) async {
+    func open(_ id: ThreadID, newTab: Bool = false) async {
         let host: String? = if case .board(let board) = selection, board.directory == id.board {
             board.host
         } else {
             menuBoard(id.board)?.host ?? state.threads[id.storageKey]?.host
         }
         guard let host else { return }
-        await open(id, host: host)
+        await open(id, host: host, newTab: newTab)
     }
 
-    func open(_ id: ThreadID, host: String) async {
+    /// 今のタブか新しいタブで開く。ほかのタブで開いているスレなら、そのタブへ移る
+    func open(_ id: ThreadID, host: String, newTab: Bool = false) async {
         notice = nil
+        if tab?.id != id, let index = tabs.firstIndex(where: { $0.id == id }) { return await selectTab(index) }
+        // 空のタブにいれば、新しいタブで開くときもそこに出す
+        if tabs.isEmpty || (newTab && tab?.id != nil && tab?.id != id) {
+            guard canAddTab() else { return }
+            tabs.append(ThreadTab(id: id, host: host))
+            tabIndex = tabs.count - 1
+        } else if tabs[tabIndex].id != id {
+            // ほかから開いたら、先の履歴は捨てる
+            tabs[tabIndex].history = tabs[tabIndex].history.prefix(tabs[tabIndex].position + 1) + [(id, host)]
+            tabs[tabIndex].position = tabs[tabIndex].history.count - 1
+            replaceThread(id)
+        }
+        await present(host: host)
+    }
+
+    /// 本文のスレへのリンク。板一覧に同じ板があれば、そのサーバー名で開く
+    func open(_ link: ThreadLink, newTab: Bool = false) async {
+        await open(link.id, host: menuBoard(link.id.board)?.host ?? link.host, newTab: newTab)
+    }
+
+    func canGo(_ offset: Int) -> Bool { tab.map { $0.history.indices.contains($0.position + offset) } ?? false }
+
+    /// 今のタブの履歴を戻る（-1）か進む（1）
+    func go(_ offset: Int) async {
+        guard canGo(offset) else { return }
+        notice = nil
+        tabs[tabIndex].position += offset
+        let entry = tabs[tabIndex].history[tabs[tabIndex].position]
+        replaceThread(entry.id)
+        await present(host: menuBoard(entry.id.board)?.host ?? entry.host)
+    }
+
+    // MARK: - タブ
+
+    /// 起動時に、選んでいたタブだけを開き直す
+    func restoreTabs() async {
+        guard thread == nil, tab != nil else { return }
+        await present()
+    }
+
+    /// 空のタブを右端に足して移る。空のタブは1つまで
+    func newTab() {
+        guard let tab, tab.id != nil, canAddTab() else { return }
+        notice = nil
+        beforeEmpty = tab.key
+        tabs.append(ThreadTab())
+        tabIndex = tabs.count - 1
+        thread = nil
+        saveTabs()
+    }
+
+    private func canAddTab() -> Bool {
+        if tabs.count < Self.tabLimit { return true }
+        notice = "タブは \(Self.tabLimit) 個までです。どれかを閉じてから開いてください"
+        return false
+    }
+
+    func selectTab(_ index: Int) async {
+        // 起動直後は、選んでいるタブでもまだ出していない
+        guard tabs.indices.contains(index), index != tabIndex || (thread == nil && tab?.id != nil) else { return }
+        let key = tabs[index].key
+        // 空のタブは、離れたら消す
+        if key != tab?.key, tab?.id == nil { tabs.remove(at: tabIndex) }
+        tabIndex = tabs.firstIndex { $0.key == key }!
+        notice = nil
+        await present()
+    }
+
+    /// 次（1）か前（-1）のタブ。端まで行ったら反対の端へ
+    func selectAdjacentTab(_ step: Int) async {
+        guard tabs.count > 1 else { return }
+        await selectTab((tabIndex + step + tabs.count) % tabs.count)
+    }
+
+    /// 最後の1つは閉じない（⌘W はウインドウを閉じる）
+    func closeTab(_ index: Int) async {
+        guard tabs.count > 1, tabs.indices.contains(index) else { return }
+        let wasShown = index == tabIndex
+        positions[tabs.remove(at: index).key] = nil
+        if index < tabIndex || tabIndex == tabs.count { tabIndex -= 1 }
+        guard wasShown else { return saveTabs() }
+        // 右隣があれば右隣、なければ左隣
+        notice = nil
+        await present()
+    }
+
+    func moveTab(from: Int, to: Int) {
+        guard tabs.indices.contains(from), tabs.indices.contains(to), from != to else { return }
+        let shown = tabs[tabIndex].key
+        tabs.insert(tabs.remove(at: from), at: to)
+        tabIndex = tabs.firstIndex { $0.key == shown }!
+        saveTabs()
+    }
+
+    /// 画面がスレを入れ替える前に呼ぶ。タブの中身が変わっていれば覚えない
+    func remember(_ position: ReadingPosition, tab key: UUID, thread id: ThreadID) {
+        if tabs.contains(where: { $0.key == key && $0.id == id }) { positions[key] = position }
+    }
+
+    func isGone(_ id: ThreadID) -> Bool { gone.contains(id) }
+
+    private func replaceThread(_ id: ThreadID) {
+        positions[tabs[tabIndex].key] = nil
+        tabs[tabIndex].id = id
+        tabs[tabIndex].title = ""
+    }
+
+    /// 選んでいるタブのスレを出し、保存したログから読み直して続きを取る
+    private func present(host: String? = nil) async {
+        guard let tab else { return }
+        guard let id = tab.id else {
+            thread = nil
+            return saveTabs()
+        }
+        let host = host ?? menuBoard(id.board)?.host ?? tab.host
         let openedAt = now()
+        tabs[tabIndex].host = host
+        let record = state.threads[id.storageKey]
         if thread?.id != id {
-            // 戻る / 進むでは位置が先に動いているので足さない。ほかから開いたら、先の履歴は捨てる
-            if !history.indices.contains(position) || history[position].id != id {
-                history = history.prefix(position + 1) + [(id, host)]
-                position = history.count - 1
-            }
-            let record = state.threads[id.storageKey]
-            thread = OpenThread(id: id, host: host, title: record?.title ?? "", posts: [], firstUnread: nil,
+            thread = OpenThread(id: id, host: host, title: record?.title ?? tab.title, posts: [], firstUnread: nil,
                                 isGone: gone.contains(id))
+            saveTabs()
             if record != nil {
                 state.threads[id.storageKey]?.openedAt = openedAt
                 state.threads[id.storageKey]?.host = host
@@ -211,23 +360,21 @@ enum PostingState: Equatable {
                     show(log)
                 }
             }
+        } else {
+            saveTabs()
         }
         await loadThread(id, host: host, openedAt: openedAt, manual: false)
     }
 
-    /// 本文のスレへのリンク。板一覧に同じ板があれば、そのサーバー名で開く
-    func open(_ link: ThreadLink) async {
-        await open(link.id, host: menuBoard(link.id.board)?.host ?? link.host)
-    }
-
-    func canGo(_ offset: Int) -> Bool { history.indices.contains(position + offset) }
-
-    /// 開いたスレの履歴を戻る（-1）か進む（1）
-    func go(_ offset: Int) async {
-        guard canGo(offset) else { return }
-        position += offset
-        let entry = history[position]
-        await open(entry.id, host: menuBoard(entry.id.board)?.host ?? entry.host)
+    private func saveTabs() {
+        let kept = tabs.filter { $0.id != nil }
+        let saved = kept.compactMap { tab in tab.id.map { SavedTab(thread: $0.storageKey, host: tab.host, title: tab.title) } }
+        let key = tab?.id == nil ? beforeEmpty : tab?.key
+        let selected = kept.isEmpty ? nil : kept.firstIndex { $0.key == key } ?? kept.count - 1
+        guard state.tabs != saved || state.selectedTab != selected else { return }
+        state.tabs = saved
+        state.selectedTab = selected
+        changed()
     }
 
     /// `list` は、スレを開いていても一覧のほうを更新する
@@ -282,14 +429,6 @@ enum PostingState: Equatable {
     func unread(_ summary: ThreadSummary) -> Int? { state.unread(summary) }
 
     func momentum(_ summary: ThreadSummary) -> Int { Int(summary.momentum(now: now()).rounded()) }
-
-    func openAdjacent(_ offset: Int) async {
-        let list = threads
-        guard let id = thread?.id, let index = list.firstIndex(where: { $0.id == id }),
-              list.indices.contains(index + offset)
-        else { return }
-        await open(list[index + offset].id)
-    }
 
     func draft(for id: ThreadID) -> Draft {
         state.drafts[id.storageKey] ?? Draft(name: "", mail: "", message: "")
@@ -668,6 +807,10 @@ enum PostingState: Equatable {
         if !log.title.isEmpty { open.title = log.title }
         open.posts = log.posts
         thread = open
+        if tabs[tabIndex].title != open.title {
+            tabs[tabIndex].title = open.title
+            saveTabs()
+        }
     }
 
     private func remember(_ id: ThreadID, host: String, log: ThreadLog, lastModified: String?, openedAt: Date) {
@@ -688,10 +831,14 @@ enum PostingState: Equatable {
 
     private func savedThreads() -> [ThreadSummary] {
         state.threads.sorted { $0.value.openedAt > $1.value.openedAt }.compactMap { key, record in
-            let parts = key.split(separator: "/").map(String.init)
-            guard parts.count == 2, let id = ThreadID(board: parts[0], key: parts[1]), logs.contains(id) else { return nil }
+            guard let id = Self.threadID(key), logs.contains(id) else { return nil }
             return ThreadSummary(id: id, title: record.title, count: record.count)
         }
+    }
+
+    private static func threadID(_ storageKey: String) -> ThreadID? {
+        let parts = storageKey.split(separator: "/").map(String.init)
+        return parts.count == 2 ? ThreadID(board: parts[0], key: parts[1]) : nil
     }
 
     @concurrent private nonisolated static func parse(_ data: Data) async -> ThreadLog {

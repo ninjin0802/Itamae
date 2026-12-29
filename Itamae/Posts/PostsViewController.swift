@@ -8,6 +8,10 @@ private let cardPadding = NSSize(width: 16, height: 12)
 final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
     var didLayoutViewport: () -> Void = {}
+    /// `⌘` を押しながらのクリックを処理したら true
+    var commandClick: (NSPoint) -> Bool = { _ in false }
+    /// 右クリックのメニューに項目を足す入口
+    var extendMenu: (NSMenu, NSPoint) -> Void = { _, _ in }
     var moveToEnd: () -> Void = {}
     var moveToStart: () -> Void = {}
     /// 利用者がキーかドラッグで上へ動かした
@@ -25,9 +29,17 @@ final class PostTextView: NSTextView {
 
     // ドラッグでの選択は、離すまでこの中で動く
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), commandClick(convert(event.locationInWindow, from: nil)) { return }
         let before = visibleRect.minY
         super.mouseDown(with: event)
         if visibleRect.minY < before - 1 { userScrolledUp() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        // 標準のメニューは使い回されるかもしれないので、写してから足す
+        let menu = super.menu(for: event)?.copy() as? NSMenu ?? NSMenu()
+        extendMenu(menu, convert(event.locationInWindow, from: nil))
+        return menu
     }
 
     // 標準の末尾への移動は見積もりの位置へ飛ぶので、実際の位置へ直す
@@ -120,6 +132,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let notice: String?
         let canRetry, isLoading: Bool
         let id: ThreadID?
+        let tab: UUID?
         let title: String
         let posts: [Post]
         let firstUnread: Int?
@@ -148,6 +161,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let notice = NSTextField(labelWithString: "")
     let retryButton = NSButton()
     private let separator = NSBox()
+    private(set) lazy var tabBar = TabBar(model: model)
     let titleLine = NSBox()
     private let threadTitle = NSTextField(wrappingLabelWithString: "")
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
@@ -191,6 +205,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private var mediaUpdate: Task<Void, Never>?
 
     private var shownID: ThreadID?
+    private var shownTab: UUID?
+    /// タブへ戻ったとき、レスが出たら移る位置
+    private var resume: ReadingPosition?
     private var posts: [Post] = []
     private var mine: Set<Int> = []
     private var style: PostStyle?
@@ -262,7 +279,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         scroll.backgroundColor = .postPage
         placeholder.textColor = .secondaryLabelColor
 
-        let header = NSStackView(views: [noticeBar, separator])
+        let header = NSStackView(views: [tabBar, noticeBar, separator])
         header.orientation = .vertical
         header.spacing = 0
         view = NSView()
@@ -288,6 +305,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabBar.widthAnchor.constraint(equalTo: header.widthAnchor),
             noticeBar.widthAnchor.constraint(equalTo: header.widthAnchor),
             threadTitle.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 13),
             threadTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.inset.width),
@@ -313,6 +331,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         for (name, action) in [(NSScrollView.willStartLiveScrollNotification, #selector(liveScrollStarted)),
                                (NSScrollView.didLiveScrollNotification, #selector(liveScrolled))] {
             NotificationCenter.default.addObserver(self, selector: action, name: name, object: scroll)
+        }
+        text.commandClick = { [weak self] in
+            guard let self, let link = threadLink(at: $0) else { return false }
+            openInNewTab(link)
+            return true
+        }
+        text.extendMenu = { [weak self] menu, point in
+            guard let self, let link = threadLink(at: point) else { return }
+            let item = NSMenuItem(title: "新しいタブで開く", action: #selector(openLinkInNewTab(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = link
+            menu.insertItem(item, at: 0)
         }
         text.drawCards = { [weak self] in self?.drawCards(in: $0) }
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
@@ -352,7 +382,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         Task { [weak self, model, preferences] in
             for await state in Observations({
                 State(notice: model.notice, canRetry: model.canRetry, isLoading: model.isLoadingThread,
-                      id: model.thread?.id, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
+                      id: model.thread?.id, tab: model.tab?.key, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
                                        lineSpacing: preferences.lineSpacing, accent: preferences.accent),
@@ -454,9 +484,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private func show(_ state: State) {
         // 読み込みで `canFollow` が変わる
         defer { onFollowChange() }
-        if state.id != shownID {
+        if state.id != shownID || state.tab != shownTab {
+            rememberPosition()
             stopFollowing()
             shownID = state.id
+            shownTab = state.tab
+            resume = state.tab.flatMap { model.positions[$0] }
             readTask?.cancel()
             closePopover()
             held = nil
@@ -476,6 +509,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             replace(NSRange(location: 0, length: text.textStorage!.length), with: NSAttributedString())
             finishLayout()
             scrollTo(0)
+            // 空のタブには書き込み先がない
+            if state.id == nil { setCompose(open: false) }
         }
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
@@ -531,7 +566,11 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         finishLayout()
 
-        if isFirst {
+        if isFirst, let resume, ranges[resume.number] != nil {
+            // タブへ戻ったら、新着の境目ではなく読んでいた所を出す
+            restore(resume)
+            openedAt = nil
+        } else if isFirst {
             // 新着がないのは全部読んだスレだけなので、末尾から見せる
             move { [self] in newTop() ?? (state.firstUnread == nil ? endTop() : 0) }
             openedAt = clip.bounds.minY
@@ -542,8 +581,17 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             restore(anchor)
             if jumpsToEnd { move { [self] in endTop() } } else if follows { scrollToEnd() }
         }
+        resume = nil
         jumpsToEnd = false
         scheduleRead()
+    }
+
+    private func rememberPosition() {
+        guard let shownTab, let shownID, !posts.isEmpty else { return }
+        // 先頭にいるときは `topPost` が nil なので、最初のレスからのずれで覚える
+        let position = clip.bounds.minY > 0 ? topPost()
+            : order.first.flatMap { number in top(of: number).map { (number: number, gap: $0) } }
+        if let position { model.remember(position, tab: shownTab, thread: shownID) }
     }
 
     /// 選択とポップアップの間は、追いかける動きを待つ
@@ -1149,6 +1197,24 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             openURL(url)
         }
         return true
+    }
+
+    private func threadLink(at point: NSPoint) -> ThreadLink? {
+        let index = text.characterIndexForInsertion(at: point)
+        for at in [index, index - 1] where at >= 0 && at < text.textStorage!.length {
+            var range = NSRange()
+            if let link = text.textStorage!.attribute(.postThread, at: at, effectiveRange: &range) as? ThreadLink,
+               rects(range).contains(where: { $0.contains(point) }) { return link }
+        }
+        return nil
+    }
+
+    private func openInNewTab(_ link: ThreadLink) {
+        Task.immediate { await model.open(link, newTab: true) }
+    }
+
+    @objc private func openLinkInNewTab(_ item: NSMenuItem) {
+        if let link = item.representedObject as? ThreadLink { openInNewTab(link) }
     }
 
     override func mouseMoved(with event: NSEvent) {

@@ -175,3 +175,28 @@ func 壊れていたら控えに移す(json: String) throws {
         try expectCorrupted(json, folder) { _ = try store.load() }
     }
 }
+
+@Test func タブを保存して読み直せて前の版のファイルにはタブがない() throws {
+    try withFolder { folder, store in
+        var state = sample()
+        state.tabs = [SavedTab(thread: id.storageKey, host: "egg.5ch.io", title: "題")]
+        state.selectedTab = 0
+        try store.save(state)
+        #expect(try store.load() == state)
+
+        let old = #"{"schemaVersion":1,"favorites":[],"threads":{},"drafts":{}}"#
+        try Data(old.utf8).write(to: folder.appending(path: "state.json"))
+        let loaded = try store.load()
+        #expect(loaded.tabs == nil && loaded.selectedTab == nil)
+    }
+}
+
+@Test func タブの不正なスレや通信先は読まない() throws {
+    for tab in [#"{"thread":"soft/abc","host":"egg.5ch.io","title":""}"#,
+                #"{"thread":"soft/1768580567","host":"example.com","title":""}"#] {
+        try withFolder { folder, store in
+            let json = #"{"schemaVersion":1,"favorites":[],"threads":{},"drafts":{},"tabs":["# + tab + "]}"
+            try expectCorrupted(json, folder) { _ = try store.load() }
+        }
+    }
+}
