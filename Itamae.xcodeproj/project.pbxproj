@@ -121,6 +121,7 @@
 				CODE_SIGN_ENTITLEMENTS = Itamae/Resources/Itamae.entitlements;
 				ENABLE_HARDENED_RUNTIME = YES;
 				COMBINE_HIDPI_IMAGES = YES;
+				OTHER_LDFLAGS = "-Wl,-delay_framework,WebKit -Wl,-delay_framework,AVKit";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 			};
 			name = Debug;
@@ -134,6 +135,7 @@
 				CODE_SIGN_ENTITLEMENTS = Itamae/Resources/Itamae.entitlements;
 				ENABLE_HARDENED_RUNTIME = YES;
 				COMBINE_HIDPI_IMAGES = YES;
+				OTHER_LDFLAGS = "-Wl,-delay_framework,WebKit -Wl,-delay_framework,AVKit";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 			};
 			name = Release;

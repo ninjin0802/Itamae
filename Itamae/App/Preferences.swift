@@ -5,8 +5,9 @@ import Observation
 @MainActor @Observable final class Preferences {
     enum Appearance: String, CaseIterable { case auto, light, dark }
     enum LineSpacing: String, CaseIterable { case narrow, standard, wide }
+    enum MediaDisplay: String, CaseIterable { case all, known, none }
     private enum Key: String, CaseIterable {
-        case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, showsTree
+        case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, showsTree, mediaDisplay
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
@@ -27,6 +28,7 @@ import Observation
     var threadSort: ThreadSort { didSet { save(threadSort.rawValue, .threadSort) } }
 
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
+    var mediaDisplay: MediaDisplay { didSet { save(mediaDisplay.rawValue, .mediaDisplay) } }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -41,6 +43,7 @@ import Observation
         compactRows = defaults.bool(forKey: Key.compactRows.rawValue)
         threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
+        mediaDisplay = string(.mediaDisplay).flatMap(MediaDisplay.init) ?? .known
     }
 
     func reset() {
@@ -54,6 +57,7 @@ import Observation
         compactRows = initial.compactRows
         threadSort = initial.threadSort
         showsTree = initial.showsTree
+        mediaDisplay = initial.mediaDisplay
     }
 
     private static func clamped(_ size: Double) -> Double {
