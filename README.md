@@ -33,25 +33,37 @@ macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 <sub>2026-12-29 の実測。Apple M5、macOS 27.3.1、リリース用ビルド、<code>footprint</code> の 3 回の中央値。使い方によって増えます。</sub>
 
-<img src="docs/images/feature-light.png" width="640" alt="1000 レスあるスレの、996 番から 1000 番までを表示した画面">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-lightweight-dark.png">
+  <img src="docs/images/feature-lightweight.png" width="640" alt="1000 レスあるスレの、996 番から 1000 番までを表示した画面">
+</picture>
 
 ### 返信をツリーで追える
 
 番号順とツリー表示を切り替えられます。返信は、返信先のすぐ下に並びます。
 
-<img src="docs/images/feature-tree.png" width="640" alt="ツリー表示。2 番への返信 3 番、その返信 5 番、さらに 9 番が段になって並んでいる">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-tree-dark.png">
+  <img src="docs/images/feature-tree.png" width="640" alt="ツリー表示。2 番への返信 3 番、その返信 5 番、さらに 9 番が段になって並んでいる">
+</picture>
 
 ### 画像と動画を、その場で
 
 画像と動画をレスの中に表示します。どれを自動で表示するかは、設定で選べます。
 
-<img src="docs/images/feature-media.png" width="640" alt="本文のリンクの下に、カレーの絵が表示されたレス">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-media-dark.png">
+  <img src="docs/images/feature-media.png" width="640" alt="本文のリンクの下に、カレーの絵が表示されたレス">
+</picture>
 
 ### 検索と NG
 
 スレの中の言葉を探せます。全板のスレタイ検索もあります（外部の検索サイト ff5ch.syoboi.jp を使います）。見たくないレスは、ID、名前、語句で NG にできます。
 
-<img src="docs/images/feature-search.png" width="640" alt="スレ内の検索で「味噌汁」に色が付き、NG にしたレスが 1 行にたたまれた画面">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-search-dark.png">
+  <img src="docs/images/feature-search.png" width="640" alt="スレ内の検索で「味噌汁」に色が付き、NG にしたレスが 1 行にたたまれた画面">
+</picture>
 
 <details>
 <summary>ほかの機能</summary>
