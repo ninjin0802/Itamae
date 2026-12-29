@@ -10,15 +10,46 @@ import Testing
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let suite = "ItamaeTests.\(UUID().uuidString)"
     let transport = DatTransport()
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
     let preferences: Preferences
-    let model: AppModel
+    private(set) var model: AppModel!
     let controller: MainWindowController
 
     init() {
         preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
+        weak var this: Main?
         model = AppModel(directory: folder, transport: transport, preferences: preferences, version: "0.1.0",
-                         now: { Date(timeIntervalSince1970: 1_800_000_000) })
+                         now: { this?.now ?? Date() })
         controller = MainWindowController(model: model, preferences: preferences, defaults: UserDefaults(suiteName: suite)!)
+        this = self
+        controller.posts.reducesMotion = { true }
+    }
+
+    var posts: PostsViewController { controller.posts }
+    var y: CGFloat { posts.scroll.contentView.bounds.minY }
+    var bottom: CGFloat { posts.text.frame.height - posts.scroll.contentView.bounds.height }
+
+    func scroll(to y: CGFloat) {
+        posts.scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        posts.scroll.reflectScrolledClipView(posts.scroll.contentView)
+    }
+
+    func open(_ count: Int) async throws {
+        await transport.set(datURL(viewA), dat(count))
+        await model.open(viewA, host: host)
+        try await wait { posts.ranges.count == count }
+    }
+
+    func arrive(_ count: Int) async throws {
+        await transport.set(datURL(viewA), dat(count))
+        now += 11
+        await model.refresh()
+        try await wait { posts.ranges.count == count }
+    }
+
+    /// 本文の順（ツリーでは番号順にならない）
+    var isNumberOrder: Bool {
+        posts.ranges.sorted { $0.key < $1.key }.map(\.value.location) == posts.ranges.values.map(\.location).sorted()
     }
 
     func item(_ identifier: String) throws -> NSToolbarItem {
@@ -116,13 +147,58 @@ import Testing
         m.controller.toggleAutoRefresh(nil)
         try await m.wait { refresh.state == .off }
 
-        // ツリーでは新着が途中に入るので、自動スクロールは押せず理由を出す
+    }
+
+    @Test func 自動スクロールをオンにすると途中からでも末尾へ移り新着に付いていきオフでは動かない() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.open(60)
+        m.scroll(to: 0)
+        m.controller.toggleAutoScroll(nil)
+        #expect(m.preferences.autoScroll && m.bottom > 100 && abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
+        try await m.arrive(70)
+        #expect(abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
+        m.scroll(to: 40)
+        m.controller.toggleAutoScroll(nil)
+        #expect(!m.preferences.autoScroll && m.y == 40)
+    }
+
+    @Test(arguments: [false, true]) func ツリーで押すと番号順にしてオンにし末尾へ移る(wasOn: Bool) async throws {
+        let m = Main(); defer { m.clean() }
         m.preferences.showsTree = true
-        try await m.wait { !follow.isEnabled }
-        #expect(follow.toolTip?.contains("ツリー") == true && follow.accessibilityHelp()?.contains("ツリー") == true)
-        #expect(!m.controller.validateMenuItem(followEntry) && followEntry.toolTip?.contains("ツリー") == true)
+        m.preferences.autoScroll = wasOn
+        await m.transport.set(datURL(viewA), dat(60) { $0 == 60 ? "&gt;&gt;1" : "本文\($0)" })
+        await m.model.open(viewA, host: host)
+        try await m.wait { m.posts.ranges.count == 60 }
+        #expect(!m.isNumberOrder)
+        let follow = try #require(try m.item("autoScroll").view as? NSButton)
+        try await m.wait { follow.state == .off }
+        m.scroll(to: 0)
+        follow.performClick(nil)
+        #expect(!m.preferences.showsTree && m.preferences.autoScroll && follow.state == .on)
+        try await m.wait { m.isNumberOrder && abs(m.y - m.bottom) < 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(m.bottom > 100 && abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
+    }
+
+    @Test func ツリーではオンのままでもオフの形で番号順に戻すとオンの形() async throws {
+        let m = Main(); defer { m.clean() }
+        let follow = try #require(try m.item("autoScroll").view as? NSButton)
+        let entry = NSMenuItem(title: "", action: #selector(MainWindowController.toggleAutoScroll(_:)), keyEquivalent: "")
+        m.preferences.autoScroll = true
+        m.preferences.showsTree = true
+        try await m.wait { follow.state == .off }
+        #expect(follow.isEnabled && m.controller.validateMenuItem(entry) && entry.state == .off)
         m.preferences.showsTree = false
-        try await m.wait { follow.isEnabled }
-        #expect(follow.state == .on)
+        try await m.wait { follow.state == .on }
+        #expect(m.controller.validateMenuItem(entry) && entry.state == .on)
+    }
+
+    @Test(arguments: [false, true]) func スレを開いていないときにオンにしても後で開くスレは飛ばない(tree: Bool) async throws {
+        let m = Main(); defer { m.clean() }
+        m.preferences.showsTree = tree
+        m.controller.toggleAutoScroll(nil)
+        #expect(m.preferences.autoScroll && !m.preferences.showsTree)
+        try await m.open(60)
+        #expect(m.y == 0 && m.bottom > 100, "\(m.y) \(m.bottom)")
     }
 }

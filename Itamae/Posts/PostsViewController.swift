@@ -128,6 +128,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
     /// ツリーで文字を選んでいる間に届き、組み直しを待っている内容
     private var held: State?
+    /// 番号順に組み直した後で末尾へ移る
+    private var jumpsToEnd = false
     let media = MediaContext()
     private(set) var viewer: MediaViewer?
     private var mediaUpdate: Task<Void, Never>?
@@ -368,6 +370,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             readTask?.cancel()
             closePopover()
             held = nil
+            jumpsToEnd = false
             closeViewer()
             media.reset()
             posts = []
@@ -445,8 +448,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             openedAt = nil
         } else {
             restore(anchor)
-            if follows { scrollToEnd() }
+            if follows || jumpsToEnd { scrollToEnd() }
         }
+        jumpsToEnd = false
         scheduleRead()
     }
 
@@ -457,6 +461,11 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             && (!composer.body.string.isEmpty || composer.isComposing)
         return clip.bounds.maxY >= text.frame.height - Self.inset.height
             && text.selectedRange().length == 0 && popover == nil && !(isComposeOpen && isTyping)
+    }
+
+    func jumpToEnd() {
+        // ツリーを出している間は、番号順の組み直し（`show`）の後で移る
+        if isTree, !posts.isEmpty { jumpsToEnd = true } else { scrollToEnd() }
     }
 
     private func scrollToEnd() {
