@@ -292,7 +292,11 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         where !isBusy(field.currentEditor()) && field.stringValue != value {
             field.stringValue = value
         }
-        if !isBusy(body), body.string != draft.message { body.string = draft.message }
+        if !isBusy(body), body.string != draft.message {
+            body.string = draft.message
+            // 前の内容の取り消しが残ると、⌘Z が範囲の外を指して落ちる
+            body.undoManager?.removeAllActions()
+        }
     }
 
     // 変換中の文字は `textDidChange` が届かないので、文字の入れ物の変化で見る

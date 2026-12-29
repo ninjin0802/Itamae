@@ -30,9 +30,13 @@ public struct ThreadRecord: Codable, Hashable, Sendable {
     public var openedAt: Date
     /// 自分のレスの番号。前の版の state.json にないので optional にする
     public var mine: Set<Int>?
+    /// 自分のレスの印を最後に付けた日時
+    public var postedAt: Date?
+    /// 返信として知らせたレスの番号
+    public var notified: Set<Int>?
 
     public init(title: String, host: String, lastModified: String?, count: Int, readUpTo: Int, openedAt: Date,
-                mine: Set<Int>? = nil) {
+                mine: Set<Int>? = nil, postedAt: Date? = nil) {
         self.title = title
         self.host = host
         self.lastModified = lastModified
@@ -40,6 +44,7 @@ public struct ThreadRecord: Codable, Hashable, Sendable {
         self.readUpTo = readUpTo
         self.openedAt = openedAt
         self.mine = mine
+        self.postedAt = postedAt
     }
 }
 
@@ -71,11 +76,13 @@ public struct AppState: Codable, Hashable, Sendable {
     public var selectedTab: Int?
     /// 登録した順
     public var ng: [NGEntry]
+    /// 過去ログになったスレの `ThreadID.storageKey`。開いた記録がないスレもある
+    public var gone: Set<String>
 
     public init(schemaVersion: Int = AppState.currentVersion, favorites: [Board] = [],
                 threads: [String: ThreadRecord] = [:], drafts: [String: Draft] = [:],
                 threadDrafts: [String: ThreadDraft] = [:], tabs: [SavedTab]? = nil, selectedTab: Int? = nil,
-                ng: [NGEntry] = []) {
+                ng: [NGEntry] = [], gone: Set<String> = []) {
         self.schemaVersion = schemaVersion
         self.favorites = favorites
         self.threads = threads
@@ -84,6 +91,7 @@ public struct AppState: Codable, Hashable, Sendable {
         self.tabs = tabs
         self.selectedTab = selectedTab
         self.ng = ng
+        self.gone = gone
     }
 
     // 保存されていた値は URL や保存先の組み立てに使うので、読むときに検査する
@@ -97,10 +105,11 @@ public struct AppState: Codable, Hashable, Sendable {
                   threadDrafts: try values.decodeIfPresent([String: ThreadDraft].self, forKey: .threadDrafts) ?? [:],
                   tabs: try values.decodeIfPresent([SavedTab].self, forKey: .tabs),
                   selectedTab: try values.decodeIfPresent(Int.self, forKey: .selectedTab),
-                  ng: try values.decodeIfPresent([NGEntry].self, forKey: .ng) ?? [])
+                  ng: try values.decodeIfPresent([NGEntry].self, forKey: .ng) ?? [],
+                  gone: try values.decodeIfPresent(Set<String>.self, forKey: .gone) ?? [])
         guard favorites.allSatisfy({ isAllowedHost($0.host) && isBoardDirectory($0.directory) }),
               threads.keys.allSatisfy(Self.isStorageKey), drafts.keys.allSatisfy(Self.isStorageKey),
-              threadDrafts.keys.allSatisfy(isBoardDirectory),
+              threadDrafts.keys.allSatisfy(isBoardDirectory), gone.allSatisfy(Self.isStorageKey),
               (tabs ?? []).allSatisfy({ Self.isStorageKey($0.thread) && isAllowedHost($0.host) })
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "保存された板やスレが不正です"))

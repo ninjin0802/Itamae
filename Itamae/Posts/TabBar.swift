@@ -127,10 +127,8 @@ final class TabBar: NSView {
         isHidden = true
         Task { [weak self, model] in
             for await state in Observations({
-                // 見せているスレが過去ログになったときも描き直す
-                _ = model.thread?.isGone
-                return State(titles: model.tabs.map { $0.title.isEmpty ? "読み込み中…" : $0.title },
-                             gone: model.tabs.map { $0.id.map(model.isGone) ?? false }, selected: model.tabIndex)
+                State(titles: model.tabs.map { $0.title.isEmpty ? "読み込み中…" : $0.title },
+                      gone: model.tabs.map { $0.id.map(model.isGone) ?? false }, selected: model.tabIndex)
             }) {
                 self?.render(state)
             }

@@ -5,10 +5,11 @@ struct ThreadRow: Equatable, Sendable {
     let id: ThreadID
     let title: String
     let count, momentum, unread: Int
+    var mark: String? = nil
 
-    var detail: String { "\(count)レス　勢い \(momentum)" }
+    var detail: String { (mark.map { "\($0)　" } ?? "") + "\(count)レス　勢い \(momentum)" }
     var badge: String { unread > 0 ? "+\(unread)" : "" }
-    var spoken: String { "\(title)、\(count)レス" + (unread > 0 ? "、新着\(unread)件" : "") }
+    var spoken: String { "\(title)、" + (mark.map { "\($0)、" } ?? "") + "\(count)レス" + (unread > 0 ? "、新着\(unread)件" : "") }
 }
 
 final class ThreadCellView: NSTableCellView {

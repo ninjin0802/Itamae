@@ -109,7 +109,7 @@ private func expectHeaders(_ request: URLRequest) {
         return
     }
     #expect(await transport.posts.count == 1)
-    #expect(await poster(transport).confirm(form) == .success(number: nil))
+    #expect(await poster(transport).confirm(form, id: id) == .success(number: nil))
     let posts = await transport.posts
     #expect(posts.count == 2)
     expectHeaders(posts[1])
@@ -123,7 +123,7 @@ private func expectHeaders(_ request: URLRequest) {
     PostForm(action: URL(string: "https://egg.5ch.io/test/bbs.cgi")!, fields: []),
 ]) func 宛先やスレが不正なフォームは送らない(form: PostForm) async {
     let transport = FakeTransport([])
-    #expect(await poster(transport).confirm(form) == .failure(message: "書き込めませんでした"))
+    #expect(await poster(transport).confirm(form, id: id) == .failure(message: "書き込めませんでした"))
     #expect(await transport.requests.isEmpty)
 }
 
@@ -249,7 +249,7 @@ func 異常なX_PostPlaceと別の板は使わない(place: String) async throws
         Issue.record("確認画面にならない")
         return
     }
-    #expect(await poster(transport).confirm(form) == .failure(message: "書き込めませんでした"))
+    #expect(await poster(transport).confirm(form, id: id) == .failure(message: "書き込めませんでした"))
     #expect(await transport.posts.count == 1)
     #expect(await poster(transport).confirmCreation(form, board: board) == .success(number: nil))
     let posts = await transport.posts

@@ -40,6 +40,8 @@ final class NewThreadSheet: NSPanel, NSTextViewDelegate, NSTextFieldDelegate {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480), styleMask: [.titled],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
+        // シートが出ていても終了できるようにする。送信中は AppDelegate が確かめる
+        preventsApplicationTerminationWhenModal = false
         title = "新しいスレを立てる"
         build()
         let draft = model.threadDraft(for: board)

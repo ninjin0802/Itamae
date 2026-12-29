@@ -57,7 +57,9 @@ public enum MediaLink: Hashable, Sendable {
         if host.hasSuffix(".") { host.removeLast() }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         // 点のない名前は手元の網の名前。最後が数字なら、短い形や10進も含めて IP アドレス
-        guard labels.count > 1, let last = labels.last, !last.isEmpty, last != "local", last != "localhost" else { return false }
+        guard labels.count > 1, let last = labels.last, !["", "local", "localhost", "lan", "internal"].contains(last),
+              !host.hasSuffix(".home.arpa")
+        else { return false }
         return last.wholeMatch(of: /[0-9]+|0x[0-9a-f]*/) == nil
     }
 

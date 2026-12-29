@@ -57,6 +57,7 @@ struct MediaLinkTests {
     @Test(arguments: ["127.0.0.1", "192.168.1.1", "192.168.1.1:8080", "10.0.0.1.", "2130706433", "0x7f000001", "127.1",
                       "0177.0.0.1", "[::1]", "[::ffff:192.168.0.1]", "[fe80::1]:8080", "localhost", "LOCALHOST",
                       "localhost.", "localhost:3000", "printer.local", "Printer.LOCAL.", "a.localhost", "router",
+                      "nas.lan", "db.Internal.", "tv.home.arpa",
                       "%31%32%37.0.0.1", "１２７.0.0.1"])
     func 内側の宛先は読まない(_ host: String) throws {
         for scheme in ["http", "https"] {

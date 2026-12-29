@@ -253,4 +253,10 @@ private actor ListTransport: HTTPTransport {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(condition())
     }
+
+    @Test func 印は行の文と読み上げの両方に出る() {
+        let row = ThreadRow(id: a, title: "タイトル", count: 13, momentum: 86, unread: 0, mark: "過去ログ")
+        #expect(row.detail == "過去ログ　13レス　勢い 86")
+        #expect(row.spoken == "タイトル、過去ログ、13レス")
+    }
 }

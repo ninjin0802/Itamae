@@ -98,6 +98,40 @@ private func dat(_ title: String, _ count: Int) -> String {
 }
 
 @MainActor struct AppModelTests {
+    @Test func 過去ログの印は残り後の取得に成功すると外れる() async throws {
+        let f = Fixture(); defer { f.clean() }
+        await f.transport.set(datURL(a), "消えた", status: 404)
+        let first = f.model()
+        #expect(!first.isGone(a))
+        await first.open(a, host: "egg.5ch.io")
+        #expect(first.isGone(a) && first.thread?.isGone == true && first.mark(a) == "過去ログ")
+        first.flush()
+
+        await f.transport.remove(datURL(a))
+        let model = f.model()
+        await model.open(a, host: "egg.5ch.io")
+        #expect(model.isGone(a) && model.thread?.isGone == true)
+
+        await f.transport.set(datURL(a), dat("題", 2))
+        f.clock.now += 3600
+        await model.refresh()
+        #expect(!model.isGone(a) && model.thread?.isGone == false && model.mark(a) == nil)
+        model.flush()
+        #expect(try f.state().gone.isEmpty)
+    }
+
+    @Test func 取り直した一覧にないスレは一覧にありませんと出す() async throws {
+        let f = Fixture(); defer { f.clean() }
+        // 一覧を取った後に立ったスレは、なくて当たり前
+        let later = ThreadID(board: "soft", key: "1900000000")!
+        await f.transport.set(listURL, subject((a, "題", 1)))
+        let model = f.model()
+        #expect(model.mark(b) == nil)
+        await model.select(.board(board))
+        #expect(model.mark(b) == "一覧にありません")
+        #expect(model.mark(a) == nil && model.mark(later) == nil && !model.isGone(b))
+    }
+
     @Test func テストで起動した本体は画面もデータも作らない() {
         let delegate = NSApp.delegate as? AppDelegate
         #expect(delegate != nil)

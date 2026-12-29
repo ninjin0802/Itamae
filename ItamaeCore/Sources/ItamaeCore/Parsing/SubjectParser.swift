@@ -10,7 +10,8 @@ public enum SubjectParser {
                   let count = Int(match.3)
             else { return nil }
             let title = String(match.2).trimmingCharacters(in: .whitespaces)
-            return ThreadSummary(id: id, title: HTMLText.unescape(title), count: count)
+            // 異常に大きい数は、勢いの計算などで整数に収まらず落ちる
+            return ThreadSummary(id: id, title: HTMLText.unescape(title), count: min(count, 100_000))
         }
     }
 }

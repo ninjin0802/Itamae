@@ -173,6 +173,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         let id: ThreadID?
         let tab: UUID?
         let title: String
+        let mark: String?
         let posts: [Post]
         let firstUnread: Int?
         let style: PostStyle
@@ -204,7 +205,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     private let separator = NSBox()
     private(set) lazy var tabBar = TabBar(model: model)
     let titleLine = NSBox()
-    private let threadTitle = NSTextField(wrappingLabelWithString: "")
+    let threadTitle = NSTextField(wrappingLabelWithString: "")
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
     let text = PostTextView(usingTextLayoutManager: true)
     let scroll: NSScrollView = PostScrollView()
@@ -467,7 +468,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         Task { [weak self, model, preferences] in
             for await state in Observations({
                 State(notice: model.notice, canRetry: model.canRetry, isLoading: model.isLoadingThread,
-                      id: model.thread?.id, tab: model.tab?.key, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
+                      id: model.thread?.id, tab: model.tab?.key, title: model.thread?.title ?? "",
+                      mark: model.thread.flatMap { model.mark($0.id) }, posts: model.thread?.posts ?? [],
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
                                        lineSpacing: preferences.lineSpacing, accent: preferences.accent),
@@ -482,7 +484,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
                 noticeBar.isHidden = state.notice == nil
                 separator.isHidden = state.notice == nil
                 retryButton.isHidden = !state.canRetry
-                threadTitle.stringValue = state.title
+                threadTitle.stringValue = [state.title, state.mark.map { "［\($0)］" }].compactMap(\.self).joined(separator: " ")
                 placeholder.isHidden = state.id != nil
                 titleLine.isHidden = state.id == nil
                 scroll.isHidden = state.id == nil
@@ -643,7 +645,24 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
 
     // MARK: - 本文
 
+    /// 通知から移るレス。そのスレの本文が組めたら移る
+    private var pendingJump: (id: ThreadID, number: Int)?
+
+    func jump(to number: Int, in id: ThreadID) {
+        pendingJump = (id, number)
+        applyJump()
+    }
+
+    private func applyJump() {
+        guard let jump = pendingJump, jump.id == shownID, ranges[jump.number] != nil else { return }
+        pendingJump = nil
+        show(post: jump.number)
+        select(post: jump.number)
+    }
+
     private func show(_ state: State) {
+        // ほかの位置合わせが済んだ後で移る
+        defer { applyJump() }
         // 読み込みで `canFollow` が変わる
         defer { onFollowChange() }
         if state.id != shownID || state.tab != shownTab {
