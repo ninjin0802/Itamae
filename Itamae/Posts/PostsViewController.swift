@@ -23,6 +23,21 @@ final class PostTextView: NSTextView {
         super.drawBackground(in: rect)
         drawCards(rect)
     }
+
+    // 画像と動画の枠は、コピーした文字に入れない
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        // ⌘C は古い名前の型で呼ぶ
+        guard type == .string || type.rawValue == "NSStringPboardType", let storage = textStorage
+        else { return super.writeSelection(to: pboard, type: type) }
+        let selections = selectedRanges.map { value in
+            var copied = ""
+            storage.enumerateAttribute(.postMedia, in: value.rangeValue) { media, range, _ in
+                if media == nil { copied += (storage.string as NSString).substring(with: range) }
+            }
+            return copied
+        }
+        return pboard.setString(selections.joined(separator: "\n"), forType: type)
+    }
 }
 
 /// 「ここから新着」の左右に線を引く
@@ -65,6 +80,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let showsTree: Bool
         let isAutoUpdate: Bool
         let mine: Set<Int>
+        let mediaDisplay: Preferences.MediaDisplay
     }
 
     /// 画面の先頭にあるレスと、画面の上端からのずれ
@@ -100,6 +116,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
     /// ツリーで文字を選んでいる間に届き、組み直しを待っている内容
     private var held: State?
+    let media = MediaContext()
+    private(set) var viewer: MediaViewer?
+    private var mediaUpdate: Task<Void, Never>?
 
     private var shownID: ThreadID?
     private var posts: [Post] = []
@@ -164,6 +183,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         threadTitle.font = .systemFont(ofSize: 14, weight: .semibold)
 
         makeTextView()
+        connectMedia()
 
         let background = NSBox()
         background.boxType = .custom
@@ -256,7 +276,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
                                        lineSpacing: preferences.lineSpacing, accent: preferences.accent),
                       showsTree: preferences.showsTree,
-                      isAutoUpdate: model.thread?.isAutoUpdate ?? false, mine: model.ownPosts)
+                      isAutoUpdate: model.thread?.isAutoUpdate ?? false, mine: model.ownPosts,
+                      mediaDisplay: preferences.mediaDisplay)
             }) {
                 guard let self else { return }
                 notice.stringValue = state.notice ?? ""
@@ -330,6 +351,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             readTask?.cancel()
             closePopover()
             held = nil
+            closeViewer()
+            media.reset()
             posts = []
             mine = []
             ranges = [:]
@@ -347,7 +370,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
         guard !state.posts.isEmpty, state.posts != posts || state.style != style || state.showsTree != isTree
-                || state.mine != mine
+                || state.mine != mine || state.mediaDisplay != media.display
         else { return }
 
         // ツリーは全体を組み直すので、選んでいる間に自動で届いた分は後にする
@@ -357,9 +380,11 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             return
         }
         held = nil
+        // 範囲を変えたら枠を作り直し、前の失敗や「押して表示」を持ち越さない
+        if state.mediaDisplay != media.display { media.reset() }
         let isFirst = posts.isEmpty
         // ツリーは途中に入るので、末尾に足すだけでは済まない
-        let isAppend = !isFirst && !isTree && !state.showsTree && state.style == style
+        let isAppend = !isFirst && !isTree && !state.showsTree && state.style == style && state.mediaDisplay == media.display
             && state.posts.starts(with: posts)
             && state.mine.symmetricDifference(mine).allSatisfy { $0 > posts.count }
         // 末尾では高さの端数で位置がわずかにずれる
@@ -374,13 +399,15 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.linkTextAttributes = [.foregroundColor: state.style.accentColor, .cursor: NSCursor.pointingHand]
         isTree = state.showsTree
         mine = state.mine
+        media.display = state.mediaDisplay
         // 線は、開いた時点か増えた時点の位置から動かさない
         if added { firstNew = state.firstUnread.flatMap { $0 > 1 ? $0 : nil } ?? firstNew }
 
         if isAppend {
             removeDivider()
             let start = text.textStorage!.length
-            let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style, mine: mine)
+            let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style, mine: mine,
+                                               media: media)
             replace(NSRange(location: start, length: 0), with: rendered.text)
             ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
             order += state.posts[posts.count...].map(\.number)
@@ -449,12 +476,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             }
             order = rows.map(\.post.number)
             rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew,
-                                           mine: mine) {
+                                           mine: mine, media: media) {
                 bodies[$0.number]!
             }
         } else {
             order = posts.map(\.number)
-            rendered = PostRenderer.render(posts, style: style, mine: mine)
+            rendered = PostRenderer.render(posts, style: style, mine: mine, media: media)
         }
         replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
         ranges = rendered.ranges
@@ -504,6 +531,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         layout.ensureLayout(for: layout.documentRange)
         fitHeight()
         text.needsDisplay = true
+        media.viewsChanged()
     }
 
     // sizeToFit は内容が増えても高さが追いつかないことがある
@@ -690,6 +718,62 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     @objc private func scrolled() {
         closePopover()
         scheduleRead()
+        media.viewsChanged()
+    }
+
+    // MARK: - 画像と動画
+
+    private func connectMedia() {
+        media.openURL = { [weak self] in self?.openURL($0) }
+        media.openImage = { [weak self] in self?.showViewer($0) }
+        // 枠は配置の途中で出入りするので、終わってから1回だけ調べる
+        media.viewsChanged = { [weak self] in
+            guard let self, media.hasAttachments, mediaUpdate == nil else { return }
+            mediaUpdate = Task { [weak self] in
+                self?.mediaUpdate = nil
+                self?.updateMedia()
+            }
+        }
+    }
+
+    /// 画面の近くの画像だけを持ち、画面の外へ出た動画は止める
+    func updateMedia() {
+        // 画像のないスレでは何もしない
+        guard media.hasAttachments else { return }
+        let visible = clip.bounds
+        let near = visible.insetBy(dx: 0, dy: -visible.height / 2)
+        func frame(_ view: NSView) -> NSRect? {
+            view.window == nil || !view.isDescendant(of: text) ? nil : view.convert(view.bounds, to: text)
+        }
+        // 配置の途中は枠が一瞬外れるので、外れた枠はレスのカードが離れるまで持つ
+        func isAway(_ view: MediaView, from area: NSRect) -> Bool {
+            if let frame = frame(view) { return !frame.intersects(area) }
+            return cardRect(view.key.post)?.intersects(area) != true
+        }
+        for view in media.allViews {
+            if isAway(view, from: near) { view.unload() } else if frame(view) != nil { view.load() }
+        }
+        if let playing = media.playing, isAway(playing, from: visible) { media.stop() }
+    }
+
+    private func showViewer(_ url: URL) {
+        guard let content = view.window?.contentView else { return }
+        closeViewer()
+        closePopover()
+        let viewer = MediaViewer(frame: content.bounds, url: url, loader: media.loader,
+                                 scale: view.window?.backingScaleFactor ?? 2)
+        viewer.close = { [weak self] in self?.closeViewer() }
+        content.addSubview(viewer)
+        view.window?.makeFirstResponder(viewer)
+        self.viewer = viewer
+    }
+
+    func closeViewer() {
+        guard let viewer else { return }
+        viewer.loading?.cancel()
+        viewer.removeFromSuperview()
+        self.viewer = nil
+        view.window?.makeFirstResponder(text)
     }
 
     private func scheduleRead() {

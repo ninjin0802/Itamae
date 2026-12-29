@@ -40,8 +40,8 @@ enum PostRenderer {
     }
 
     /// `posts` は表示する順
-    static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
-                       mine: Set<Int> = [],
+    @MainActor static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
+                       mine: Set<Int> = [], media: MediaContext? = nil,
                        body parse: (Post) -> [PostSegment] = { PostBody.parse($0.rawBody) }) -> RenderedThread {
         let size = style.fontSize
         let font = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
@@ -85,6 +85,29 @@ enum PostRenderer {
             attributes[.paragraphStyle] = paragraph
             return attributes
         }
+        /// 本文の下に、画像と動画の枠を横に並べる。入らなければ折り返す
+        func appendMedia(_ segments: [PostSegment], of number: Int, _ plain: [NSAttributedString.Key: Any]) {
+            guard let media else { return }
+            var links: [MediaLink] = []
+            for case .link(let url, _) in segments {
+                if let link = MediaLink(url), !links.contains(link) { links.append(link) }
+            }
+            guard !links.isEmpty, let paragraph = (plain[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy()
+                    as? NSMutableParagraphStyle
+            else { return }
+            paragraph.paragraphSpacingBefore = 8
+            paragraph.lineSpacing = 8
+            var attributes = plain
+            attributes[.paragraphStyle] = paragraph
+            attributes[.postMedia] = true
+            for (index, link) in links.enumerated() {
+                if index > 0 { append(" ", attributes) }
+                var attachment = attributes
+                attachment[.attachment] = MediaAttachment(post: number, link: link, context: media)
+                append("\u{FFFC}", attachment)
+            }
+            append("\n", attributes)
+        }
         for post in posts {
             let start = text.length
             let indent = indents[post.number] ?? 0
@@ -101,7 +124,8 @@ enum PostRenderer {
             append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　"), head)
             if let newFrom, post.number >= newFrom { append("　新着", tag) }
             append("\n", head)
-            for segment in parse(post) {
+            let segments = parse(post)
+            for segment in segments {
                 switch segment {
                 case .text(let string): append(string, plain)
                 case .anchor(let range, let label): link(label, .postAnchor, range, target: label, in: plain)
@@ -110,6 +134,7 @@ enum PostRenderer {
                 }
             }
             append("\n", plain)
+            appendMedia(segments, of: post.number, plain)
             ranges[post.number] = NSRange(location: start, length: text.length - start)
         }
         return RenderedThread(text: text, ranges: ranges)
