@@ -4,7 +4,7 @@ import Testing
 @testable import Itamae
 
 /// 分割位置とウインドウの位置は本体の UserDefaults に書かれるので、終わったら元へ戻す
-@MainActor private final class Main {
+@MainActor final class Main {
     private static let keys = ["NSSplitView Subview Frames MainSplit", "NSWindow Frame Main"]
     private let saved = Main.keys.map { UserDefaults.standard.object(forKey: $0) }
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -120,7 +120,7 @@ import Testing
         #expect(m.controller.validateMenuItem(entry) && entry.state == .off)
 
         let menu = try #require(NSApp.mainMenu)
-        #expect(menu.items.map { $0.submenu?.title } == ["いたまえ", "ファイル", "編集", "表示", "ウインドウ"])
+        #expect(menu.items.map { $0.submenu?.title } == ["いたまえ", "ファイル", "編集", "表示", "移動", "ウインドウ"])
         let view = try #require(menu.items[3].submenu?.items.first)
         #expect(view.title == "ツリーで表示" && view.keyEquivalent == "T" && view.keyEquivalentModifierMask == .command)
     }

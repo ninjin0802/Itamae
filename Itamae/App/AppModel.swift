@@ -61,6 +61,9 @@ enum PostingState: Equatable {
     private(set) var categories: [BoardCategory] = []
     private(set) var selection: SidebarItem?
     private(set) var thread: OpenThread?
+    /// 開いたスレの順と、今いる位置。保存しない
+    private var history: [(id: ThreadID, host: String)] = []
+    private var position = -1
     private(set) var notice: String?
     var filter = ""
     private var failure: (message: String, request: Request)?
@@ -186,6 +189,11 @@ enum PostingState: Equatable {
         notice = nil
         let openedAt = now()
         if thread?.id != id {
+            // 戻る / 進むでは位置が先に動いているので足さない。ほかから開いたら、先の履歴は捨てる
+            if !history.indices.contains(position) || history[position].id != id {
+                history = history.prefix(position + 1) + [(id, host)]
+                position = history.count - 1
+            }
             let record = state.threads[id.storageKey]
             thread = OpenThread(id: id, host: host, title: record?.title ?? "", posts: [], firstUnread: nil,
                                 isGone: gone.contains(id))
@@ -212,9 +220,20 @@ enum PostingState: Equatable {
         await open(link.id, host: menuBoard(link.id.board)?.host ?? link.host)
     }
 
-    func refresh() async {
+    func canGo(_ offset: Int) -> Bool { history.indices.contains(position + offset) }
+
+    /// 開いたスレの履歴を戻る（-1）か進む（1）
+    func go(_ offset: Int) async {
+        guard canGo(offset) else { return }
+        position += offset
+        let entry = history[position]
+        await open(entry.id, host: menuBoard(entry.id.board)?.host ?? entry.host)
+    }
+
+    /// `list` は、スレを開いていても一覧のほうを更新する
+    func refresh(list: Bool = false) async {
         notice = nil
-        if let thread {
+        if let thread, !list {
             await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true)
             return
         }

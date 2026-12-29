@@ -60,9 +60,13 @@ import ItamaeCore
             menu.items = items
             main.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
         }
-        func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
-            NSMenuItem(title: title, action: action, keyEquivalent: key)
+        func item(_ title: String, _ action: Selector, _ key: String,
+                  _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            return item
         }
+        func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt16(key))!) }
         add("いたまえ", [
             item("いたまえについて", #selector(openAbout(_:)), ""),
             .separator(),
@@ -89,12 +93,35 @@ import ItamaeCore
             item("コピー", #selector(NSText.copy(_:)), "c"),
             item("ペースト", #selector(NSText.paste(_:)), "v"),
             item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("スレ名で絞り込む", #selector(MainWindowController.searchThreads(_:)), "f", [.command, .option]),
         ])
         add("表示", [
             item("ツリーで表示", #selector(MainWindowController.toggleTree(_:)), "T"),
             .separator(),
             item("自動更新", #selector(MainWindowController.toggleAutoRefresh(_:)), "R"),
             item("自動スクロール", #selector(MainWindowController.toggleAutoScroll(_:)), "L"),
+            .separator(),
+            item("更新", #selector(MainWindowController.refresh(_:)), "r"),
+        ])
+        // 単独のキーは入力欄より先にメニューが取るので、キーは題名で見せて MainWindowController が受ける
+        add("移動", [
+            item("板一覧へ", #selector(MainWindowController.focusBoards(_:)), "1"),
+            item("スレ一覧へ", #selector(MainWindowController.focusThreads(_:)), "2"),
+            item("レスへ", #selector(MainWindowController.focusPosts(_:)), "3"),
+            .separator(),
+            item("前のスレ", #selector(MainWindowController.previousThread(_:)), "["),
+            item("次のスレ", #selector(MainWindowController.nextThread(_:)), "]"),
+            .separator(),
+            item("次のレス（J）", #selector(MainWindowController.nextPost(_:)), ""),
+            item("前のレス（K）", #selector(MainWindowController.previousPost(_:)), ""),
+            item("最初の新着レス（N）", #selector(MainWindowController.jumpToNewPost(_:)), ""),
+            item("1画面進む（Space）", #selector(MainWindowController.pageForward(_:)), ""),
+            item("1画面戻る（⇧Space）", #selector(MainWindowController.pageBackward(_:)), ""),
+            .separator(),
+            // 入力欄にいる間は、標準の「文章の先頭 / 末尾へ」になる
+            item("先頭へ", #selector(NSResponder.moveToBeginningOfDocument(_:)), arrow(NSUpArrowFunctionKey)),
+            item("末尾へ", #selector(NSResponder.moveToEndOfDocument(_:)), arrow(NSDownArrowFunctionKey)),
         ])
         add("ウインドウ", [item("しまう", #selector(NSWindow.performMiniaturize(_:)), "m")])
         NSApp.windowsMenu = main.items.last?.submenu

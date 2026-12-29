@@ -2,6 +2,16 @@ import AppKit
 import ItamaeCore
 import Observation
 
+/// 単独のキーは、表の文字入力での行選びより先に受ける
+private final class MainWindow: NSWindow {
+    var handleKey: (NSEvent) -> Bool = { _ in false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleKey(event) { return }
+        super.sendEvent(event)
+    }
+}
+
 final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation,
     NSToolbarItemValidation {
     private enum Item {
@@ -49,7 +59,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         postsItem.minimumThickness = 380
         split.splitViewItems = [sidebarItem, threadsItem, postsItem]
 
-        let window = NSWindow(contentViewController: split)
+        let window = MainWindow(contentViewController: split)
         window.title = "いたまえ"
         window.titleVisibility = .hidden
         window.styleMask.insert(.fullSizeContentView)
@@ -65,6 +75,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         super.init(window: window)
 
         window.delegate = self
+        window.handleKey = { [weak self] in self?.handleKey($0) ?? false }
         autoRefresh.isWindowVisible = { [weak window] in window?.occlusionState.contains(.visible) == true }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(screensDidSleep),
@@ -221,6 +232,79 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         model.filter = sender.stringValue
     }
 
+    // MARK: - 移動
+
+    private var canNavigate: Bool { window?.attachedSheet == nil && posts.viewer == nil }
+
+    // 入力欄や検索欄、ボタンにいるときは渡さない
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard canNavigate, let window, let responder = window.firstResponder,
+              [window, posts.text, threadList.table, sidebar.outline].contains(where: { $0 === responder }),
+              event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+        else { return false }
+        let shift = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        // 板一覧の Space は分類の開閉
+        case 49 where responder !== sidebar.outline: posts.page(shift ? -1 : 1)
+        case 36, 76:
+            guard responder === posts.text, posts.selectedPost != nil else { return false }
+            posts.showReferences()
+        default:
+            switch shift ? nil : event.charactersIgnoringModifiers?.lowercased() {
+            case "j": nextPost(nil)
+            case "k": previousPost(nil)
+            case "n": jumpToNewPost(nil)
+            default: return false
+            }
+        }
+        return true
+    }
+
+    @objc func focusBoards(_ sender: Any?) {
+        split.splitViewItems[0].isCollapsed = false
+        window?.makeFirstResponder(sidebar.outline)
+    }
+
+    @objc func focusThreads(_ sender: Any?) { window?.makeFirstResponder(threadList.table) }
+
+    @objc func focusPosts(_ sender: Any?) { window?.makeFirstResponder(posts.text) }
+
+    @objc func previousThread(_ sender: Any?) { Task.immediate { await model.go(-1) } }
+
+    @objc func nextThread(_ sender: Any?) { Task.immediate { await model.go(1) } }
+
+    @objc func nextPost(_ sender: Any?) { selectPost(1) }
+
+    @objc func previousPost(_ sender: Any?) { selectPost(-1) }
+
+    // 続けて Return で参照先を出せるように、レスの列へ移る
+    private func selectPost(_ step: Int) {
+        guard posts.canFollow else { return }
+        focusPosts(nil)
+        posts.selectAdjacent(step)
+    }
+
+    @objc func jumpToNewPost(_ sender: Any?) { posts.jumpToFirstUnread() }
+
+    @objc func pageForward(_ sender: Any?) { posts.page(1) }
+
+    @objc func pageBackward(_ sender: Any?) { posts.page(-1) }
+
+    // レスの列の外にいるときの ⌘↑ ⌘↓
+    override func moveToBeginningOfDocument(_ sender: Any?) { posts.jumpToStart() }
+
+    override func moveToEndOfDocument(_ sender: Any?) { posts.jumpToEnd() }
+
+    @objc func searchThreads(_ sender: Any?) {
+        window?.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first?.beginSearchInteraction()
+    }
+
+    @objc func refresh(_ sender: Any?) {
+        let responder = window?.firstResponder
+        let inList = responder === sidebar.outline || responder === threadList.table
+        Task.immediate { await model.refresh(list: inList) }
+    }
+
     // MARK: - メニュー
 
     @objc private func sortThreads(_ sender: NSMenuItem) {
@@ -295,6 +379,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(focusBoards(_:)), #selector(focusThreads(_:)), #selector(searchThreads(_:)):
+            return canNavigate
+        case #selector(focusPosts(_:)), #selector(nextPost(_:)), #selector(previousPost(_:)),
+             #selector(pageForward(_:)), #selector(pageBackward(_:)),
+             #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)):
+            return canNavigate && posts.canFollow
+        case #selector(jumpToNewPost(_:)): return canNavigate && posts.hasNewPosts
+        case #selector(previousThread(_:)): return canNavigate && model.canGo(-1)
+        case #selector(nextThread(_:)): return canNavigate && model.canGo(1)
+        case #selector(refresh(_:)): return window?.attachedSheet == nil
+        default: break
+        }
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
         if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }
         if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }

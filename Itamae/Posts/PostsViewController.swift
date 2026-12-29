@@ -9,6 +9,7 @@ final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
     var didLayoutViewport: () -> Void = {}
     var moveToEnd: () -> Void = {}
+    var moveToStart: () -> Void = {}
     /// 利用者がキーかドラッグで上へ動かした
     var userScrolledUp: () -> Void = {}
 
@@ -36,6 +37,8 @@ final class PostTextView: NSTextView {
     }
 
     override func scrollToEndOfDocument(_ sender: Any?) { moveToEnd() }
+
+    override func moveToBeginningOfDocument(_ sender: Any?) { moveToStart() }
 
     // 公開されたのは macOS 27 からなので、26 では親にあるときだけ呼ぶ
     override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
@@ -313,6 +316,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         text.drawCards = { [weak self] in self?.drawCards(in: $0) }
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
+        text.moveToStart = { [weak self] in self?.jumpToStart() }
         text.didLayoutViewport = { [weak self] in
             self?.placeCards()
             // 配置の途中で高さを変えると配置し直しが重なるので、後で合わせる
@@ -584,6 +588,19 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func jumpToEnd() {
         // ツリーを出している間は、番号順の組み直し（`show`）の後で移る
         if isTree, !posts.isEmpty { jumpsToEnd = true } else { move { [self] in endTop() } }
+    }
+
+    func jumpToStart() {
+        stopFollowing()
+        move { 0 }
+    }
+
+    /// 1画面分進む（1）か戻る（-1）
+    func page(_ step: CGFloat) {
+        guard canFollow else { return }
+        if step < 0, clip.bounds.minY > 0 { stopFollowing() }
+        let y = clip.bounds.minY + step * (readable.height - scroll.verticalPageScroll)
+        move { y }
     }
 
     private func scrollToEnd() {
@@ -1041,12 +1058,25 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         if top < readable.minY || top > readable.maxY - 40 { show(post: post) }
     }
 
+    /// 表示の順で次（1）か前（-1）のレスを選ぶ。選んだレスが画面の外なら、画面の先頭から選び直す
+    func selectAdjacent(_ step: Int) {
+        let current = selectedPost.flatMap { cardRect($0)?.intersects(readable) == true ? order.firstIndex(of: $0) : nil }
+        let next = current.map { $0 + step }
+            ?? (visiblePosts().first ?? topPost()?.number).flatMap { order.firstIndex(of: $0) }
+        guard let next, order.indices.contains(next) else { return }
+        stopFollowing()
+        closePopover()
+        select(post: order[next])
+    }
+
     /// 見出しを画面の上端の近くにする
     private func show(post: Int) {
         guard ranges[post] != nil else { return }
         stopFollowing()
         move { [self] in top(of: post).map { $0 - Self.margin } }
     }
+
+    var hasNewPosts: Bool { isTree ? firstNew != nil : divider != nil }
 
     func jumpToFirstUnread() {
         guard isTree else {
