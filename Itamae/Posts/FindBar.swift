@@ -80,7 +80,9 @@ final class FindBar: NSStackView, NSSearchFieldDelegate {
         let old = matches.indices.contains(current) ? matches[current] : nil
         matches = found()
         current = old.flatMap { old in
+            // レスごと隠れたら、番号が後の最初の一致
             matches.firstIndex(of: old) ?? posts.order.firstIndex(of: old.post).map(first)
+                ?? matches.indices.filter { matches[$0].post > old.post }.min { matches[$0].post < matches[$1].post }
         } ?? 0
         update()
     }

@@ -13,6 +13,7 @@ final class TitleSearchSheet: NSWindow, NSSearchFieldDelegate, NSTableViewDataSo
     private(set) var task: Task<Void, Never>?
     private let search: TitleSearch
     private var results: [SearchResult] = []
+    private var isSearching = false
     /// ブラウザで開く言葉
     private var failed = ""
 
@@ -91,14 +92,16 @@ final class TitleSearchSheet: NSWindow, NSSearchFieldDelegate, NSTableViewDataSo
 
     private func submit() {
         let word = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !word.isEmpty else { return }
-        task?.cancel()
+        // 送り直すと進行中の分を捨てることになり、10秒の間隔で次も送れない
+        guard !word.isEmpty, !isSearching else { return }
+        isSearching = true
         status.stringValue = "検索中…"
         browserButton.isHidden = true
         task = Task { [weak self, search] in
+            defer { self?.isSearching = false }
             do {
                 let found = try await search.search(word, now: Date())
-                guard !Task.isCancelled, let self else { return }
+                guard let self else { return }
                 results = found
                 table.reloadData()
                 status.stringValue = found.isEmpty ? "見つかりませんでした" : "\(found.count)件"
@@ -108,13 +111,13 @@ final class TitleSearchSheet: NSWindow, NSSearchFieldDelegate, NSTableViewDataSo
                     makeFirstResponder(table)
                 }
             } catch let error as SearchError {
-                guard !Task.isCancelled, let self else { return }
+                guard let self else { return }
                 status.stringValue = error.localizedDescription
                 // 待てば送れるので、ブラウザは勧めない
                 if case .wait = error { return }
                 offerBrowser(word)
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard let self else { return }
                 status.stringValue = "検索できませんでした（\(error.localizedDescription)）"
                 offerBrowser(word)
             }

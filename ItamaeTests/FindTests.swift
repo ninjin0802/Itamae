@@ -74,6 +74,16 @@ private func findBody(_ number: Int) -> String {
         try await s.wait { s.controller.find.count.stringValue == "2/4" && s.controller.ranges[3]!.location > s.controller.ranges[1]!.location }
     }
 
+    @Test func 今の一致のレスを完全に隠すと番号が後の一致へ移る() async throws {
+        let s = try await opened(); defer { s.clean() }
+        s.preferences.hidesNG = true
+        #expect(search(s, "apple") == "1/3")
+        s.controller.find.step(1)
+        s.model.addNG(NGEntry(.word, "の話"))
+        try await s.wait { s.controller.ranges.count == 39 && s.controller.find.count.stringValue.hasSuffix("/2") }
+        #expect(s.controller.find.count.stringValue == "2/2")
+    }
+
     @Test func エスケープで閉じ別のスレを開くと閉じる() async throws {
         let s = try await opened(); defer { s.clean() }
         _ = search(s, "apple")

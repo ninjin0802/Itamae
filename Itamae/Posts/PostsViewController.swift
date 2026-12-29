@@ -654,7 +654,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     }
 
     private func applyJump() {
-        guard let jump = pendingJump, jump.id == shownID, ranges[jump.number] != nil else { return }
+        guard let jump = pendingJump, jump.id == shownID else { return }
+        // 選択のせいで反映を待っている分は、選択を外して出してから移る
+        if ranges[jump.number] == nil, let held, held.posts.contains(where: { $0.number == jump.number }) {
+            text.setSelectedRange(NSRange())
+            return show(held)
+        }
+        guard ranges[jump.number] != nil else { return }
         pendingJump = nil
         show(post: jump.number)
         select(post: jump.number)
@@ -769,7 +775,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         }
         finishLayout()
 
-        if isFirst, let resume, ranges[resume.number] != nil {
+        if isFirst, let resume = resume.flatMap(resumed) {
             // タブへ戻ったら、新着の境目ではなく読んでいた所を出す
             restore(resume)
             openedAt = nil
@@ -1556,6 +1562,24 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         return (next, top - clip.bounds.minY)
     }
 
+    /// 覚えた位置を、今の NG に合わせる
+    private func resumed(_ anchor: Anchor) -> Anchor? {
+        if ranges[anchor.number] != nil {
+            // 畳むと短くなるので、1行より先を見ていたら頭に合わせる
+            guard folded[anchor.number] != nil, let style,
+                  -anchor.gap > NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: style.fontSize))
+            else { return anchor }
+            return (anchor.number, Self.margin)
+        }
+        guard folded[anchor.number] != nil else { return nil }
+        // ツリーは番号順でないので、隠す前の並びで次を探す
+        let all = isTree ? ReplyTree.arrange(posts) { PostBody.parse($0.rawBody) }.map(\.post.number) : posts.map(\.number)
+        guard let index = all.firstIndex(of: anchor.number),
+              let next = all[index...].first(where: { ranges[$0] != nil }) ?? all[..<index].last(where: { ranges[$0] != nil })
+        else { return nil }
+        return (next, anchor.gap < 0 ? Self.margin : anchor.gap)
+    }
+
     private func reveal(_ number: Int) {
         let anchor = topPost()
         closePopover()
@@ -1574,7 +1598,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
 
     private func addNGItems(to menu: NSMenu, at point: NSPoint, selected: NSRange) {
         var entries: [(String, NGEntry)] = []
-        if let number = order.first(where: { cardRect($0)?.contains(point) == true }),
+        if let number = cards.first(where: { $0.rect.contains(point) })?.number,
            let post = posts.first(where: { $0.number == number }) {
             if let id = post.id { entries.append(("この ID を NG にする", NGEntry(.id, id))) }
             entries.append(("この名前を NG にする", NGEntry(.name, post.name)))

@@ -61,6 +61,26 @@ extension ToolbarTests {
         #expect(opened.map(\.absoluteString) == ["https://ff5ch.syoboi.jp/?q=mac"])
     }
 
+    @Test func 全板の検索中のReturnは進行中の検索を取り消さない() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.transport.set(page, feed)
+        await m.transport.hold(page)
+        let sheet = try shown(m)
+        sheet.field.stringValue = "mac"
+        func press() {
+            _ = sheet.control(sheet.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        }
+        press()
+        await m.transport.waitFor(page)
+        press()
+        await m.transport.release(page)
+        await sheet.task?.value
+        #expect(sheet.table.numberOfRows == 2 && sheet.status.stringValue == "2件")
+        // 終われば、また送れる
+        await enter(sheet, "mac")
+        #expect(sheet.status.stringValue == "2件")
+    }
+
     @Test func 全板の検索の通信はCookieを持たない() {
         let configuration = TitleSearchSheet.configuration()
         #expect(configuration.httpCookieStorage == nil && !configuration.httpShouldSetCookies)
