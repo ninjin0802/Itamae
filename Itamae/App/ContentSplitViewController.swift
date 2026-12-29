@@ -38,14 +38,26 @@ final class ContentSplitViewController: NSSplitViewController {
         let isSideBySide = new == .left || new == .right
         let isFirst = new == .left || new == .top
         splitView.isVertical = isSideBySide
-        threads.minimumThickness = isSideBySide ? 260 : 180
-        // 上下では、ツールバーの下の分と書き込み欄を足しても読める高さ
-        posts.minimumThickness = isSideBySide ? 380 : 340
+        threads.minimumThickness = isSideBySide ? 260 : 140
+        // 上下では、タブと題名と書き込み欄を引いても読める高さ
+        posts.minimumThickness = isSideBySide ? 380 : 300
         insertSplitViewItem(threads, at: isFirst ? 0 : 1)
-        view.layoutSubtreeIfNeeded()
+        if let window = view.window {
+            // 低くした窓から上下に切り替えると分割の制約が破れてつぶれるので、高さは窓にも持たせる
+            // 上の列の最小の高さには、ツールバーの下の分が足される
+            let height = isSideBySide ? 0 : threads.minimumThickness + posts.minimumThickness + splitView.dividerThickness
+                + view.safeAreaInsets.top
+            window.contentMinSize.height = height
+            if let content = window.contentView?.frame.size, content.height < height {
+                window.setContentSize(NSSize(width: content.width, height: height))
+            }
+        }
+        view.window?.layoutIfNeeded()
         let saved = defaults?.double(forKey: isSideBySide ? Self.widthKey : Self.heightKey) ?? 0
-        let size = saved > 0 ? saved : isSideBySide ? 309 : 260
         let total = isSideBySide ? splitView.bounds.width : splitView.bounds.height
+        // setPosition は最小の大きさを守らないので、レスの分を残す
+        let room = total - splitView.dividerThickness - posts.minimumThickness
+        let size = max(threads.minimumThickness, min(saved > 0 ? saved : isSideBySide ? 309 : 260, room))
         splitView.setPosition(isFirst ? size : total - splitView.dividerThickness - size, ofDividerAt: 0)
         view.layoutSubtreeIfNeeded()
         if hadFocus { view.window?.makeFirstResponder(responder) }

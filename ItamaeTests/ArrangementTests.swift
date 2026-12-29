@@ -203,18 +203,21 @@ extension ToolbarTests {
     func 上下でも最小の高さがあり書き込み欄を開いてもレスが読める(position: ArrangedPosition) async throws {
         let m = Main(); defer { m.clean() }
         try await m.open(20)
+        // 左右の並びで低くした窓から切り替えても、足りる高さになる
+        m.window.setContentSize(NSSize(width: 900, height: 300))
+        m.window.layoutIfNeeded()
         try await m.place(position)
-        m.window.setContentSize(NSSize(width: 100, height: 100))
-        m.window.layoutIfNeeded()
-        // 分割の制約がウインドウの大きさを支える
-        m.window.setContentSize(m.window.contentView!.fittingSize)
-        m.window.layoutIfNeeded()
+        #expect(m.window.contentView!.frame.height >= 493 && m.window.contentMinSize.height >= 493,
+                "\(m.window.contentView!.frame) \(m.window.contentMinSize)")
         m.posts.openCompose()
         m.window.layoutIfNeeded()
         let threads = m.frame(m.controller.threadList)
         let readable = m.frame(m.posts.scroll as NSView).height - m.composer.view.frame.height - 12
-        #expect(threads.height >= 180 && m.frame(m.posts).height >= 340, "\(threads) \(m.frame(m.posts))")
+        #expect(threads.height >= (position == .top ? 192 : 140) && m.frame(m.posts).height >= 300,
+                "\(threads) \(m.frame(m.posts))")
         #expect(readable >= 80, "\(readable)")
+        try await m.place(.left)
+        #expect(m.window.contentMinSize.height == 0)
     }
 
     @Test func 削除の後は境目を書き戻さない() async throws {
