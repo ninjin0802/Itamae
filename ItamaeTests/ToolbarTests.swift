@@ -49,6 +49,9 @@ import Testing
         try await wait { posts.ranges.count == count }
     }
 
+    var string: String { posts.text.string }
+    var order: [Int] { posts.order }
+
     /// 本文の順（ツリーでは番号順にならない）
     var isNumberOrder: Bool {
         posts.ranges.sorted { $0.key < $1.key }.map(\.value.location) == posts.ranges.values.map(\.location).sorted()
@@ -179,22 +182,75 @@ import Testing
         #expect(!m.posts.isFollowing && m.y == 40)
     }
 
-    @Test func ツリーで押すと番号順にしてオンにし末尾へ移る() async throws {
-        let m = Main(); defer { m.clean() }
+    /// ツリーで追いかけていて、61 と 62（61 は 2 への返信）が下に届いた状態
+    private func followingTree(_ m: Main) async throws -> NSButton {
         m.preferences.showsTree = true
-        await m.transport.set(datURL(viewA), dat(60) { $0 == 60 ? "&gt;&gt;1" : "本文\($0)" })
+        await m.transport.set(datURL(viewA), dat(60, Self.replies))
         await m.model.open(viewA, host: host)
         try await m.wait { m.posts.ranges.count == 60 }
-        #expect(!m.isNumberOrder)
         let follow = try #require(try m.item("autoScroll").view as? NSButton)
         #expect(follow.state == .off)
         m.scroll(to: 0)
         follow.performClick(nil)
-        #expect(!m.preferences.showsTree && m.posts.isFollowing && follow.state == .on)
-        try await m.wait { m.isNumberOrder && abs(m.y - m.bottom) < 1 }
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(m.preferences.showsTree && m.posts.isFollowing && follow.state == .on)
         #expect(m.bottom > 100 && abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
-        #expect(m.posts.isFollowing && follow.state == .on)
+        await m.transport.set(datURL(viewA), dat(62, Self.replies))
+        m.now += 11
+        await m.model.refresh()
+        try await m.wait { m.posts.ranges.count == 62 }
+        #expect(Array(m.order.suffix(2)) == [61, 62])
+        return follow
+    }
+
+    private static func replies(_ number: Int) -> String {
+        number == 30 || number == 61 ? "&gt;&gt;2" : "本文\(number) <br> 2行目"
+    }
+
+    @Test func ツリーで切ると下に並べた分を中へ入れ先頭のレスを動かさない() async throws {
+        let m = Main(); defer { m.clean() }
+        let follow = try await followingTree(m)
+        #expect(m.string.contains("ここから新着順"))
+        m.scroll(to: m.posts.top(of: 20)! - 5)
+        follow.performClick(nil)
+        #expect(!m.posts.isFollowing && m.preferences.showsTree && !m.string.contains("新着順"))
+        #expect(Array(m.order.prefix(4)) == [1, 2, 30, 61])
+        #expect(abs(m.posts.top(of: 20)! - m.y - 5) < 1, "\(m.posts.top(of: 20)! - m.y)")
+    }
+
+    @Test func 外れた後の更新は追いかけていなければ中へ入れる() async throws {
+        let m = Main(); defer { m.clean() }
+        _ = try await followingTree(m)
+        // 追いかけている間の更新は、並びを変えない
+        m.controller.refresh(nil)
+        #expect(Array(m.order.suffix(2)) == [61, 62])
+        m.posts.stopFollowing()
+        #expect(Array(m.order.suffix(2)) == [61, 62])
+        m.scroll(to: m.posts.top(of: 20)! - 5)
+        // 新着がなくても入れ直す
+        m.now += 11
+        m.controller.refresh(nil)
+        #expect(Array(m.order.prefix(4)) == [1, 2, 30, 61] && !m.string.contains("新着順"))
+        #expect(abs(m.posts.top(of: 20)! - m.y - 5) < 1)
+    }
+
+    @Test(arguments: [false, true]) func 番号順との切り替えとタブの往復でも中へ入れる(byTab: Bool) async throws {
+        let m = Main(); defer { m.clean() }
+        let follow = try await followingTree(m)
+        if byTab {
+            await m.transport.set(datURL(viewB), dat(2))
+            await m.model.open(viewB, host: host, newTab: true)
+            try await m.wait { m.posts.ranges.count == 2 }
+            await m.model.open(viewA, host: host)
+            try await m.wait { m.posts.ranges.count == 62 }
+        } else {
+            m.preferences.showsTree = false
+            try await m.wait { m.isNumberOrder }
+            #expect(!m.posts.isFollowing && !m.string.contains("新着順"))
+            m.preferences.showsTree = true
+            try await m.wait { !m.isNumberOrder }
+        }
+        #expect(!m.posts.isFollowing && follow.state == .off && !m.string.contains("新着順"))
+        #expect(Array(m.order.prefix(4)) == [1, 2, 30, 61])
     }
 
     @Test(arguments: [false, true]) func スレを開いていないときは押してもオンにならない(tree: Bool) async throws {
