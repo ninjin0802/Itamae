@@ -648,6 +648,7 @@ Itamae/
 ├── README.md                    使い方、入れ方
 ├── LICENSE                      MIT
 ├── CHANGELOG.md                 版ごとの変更点
+├── CONTRIBUTING.md              ビルドとテストの手順
 ├── compose.yaml                 開発用の Docker
 ├── .github/
 │   └── workflows/
@@ -680,6 +681,7 @@ Itamae/
 │   ├── core-test.sh             サーバーの Docker で Core をテスト
 │   └── release.sh               ビルド、簡易署名、dmg 作成
 └── docs/
+    ├── images/                  README の画像（見本のデータで撮る）
     ├── specs/
     │   └── SPEC.md              この文書
     ├── superpowers/plans/       実装の計画書
