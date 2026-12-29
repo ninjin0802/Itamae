@@ -273,6 +273,7 @@ private func dat(_ title: String, _ count: Int) -> String {
         let f = Fixture(); defer { f.clean() }
         await f.transport.set(listURL, subject((a, "A", 1)))
         await f.transport.set(datURL(a), dat("A", 1))
+        f.preferences.refreshInterval = 10
         let model = f.model()
         await model.select(.board(board))
         await model.select(.board(board))

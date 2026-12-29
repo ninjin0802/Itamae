@@ -89,8 +89,19 @@ enum PostingState: Equatable {
     }
 
     private(set) var categories: [BoardCategory] = []
-    private(set) var selection: SidebarItem?
-    private(set) var thread: OpenThread?
+    private(set) var selection: SidebarItem? {
+        didSet {
+            if case .board(let old) = oldValue, Self.directory(selection) != old.directory,
+               stopped[.list(old.directory)] != nil {
+                stopped[.list(old.directory)] = nil
+            }
+        }
+    }
+    private(set) var thread: OpenThread? {
+        didSet {
+            if let id = oldValue?.id, id != thread?.id, stopped[.thread(id)] != nil { stopped[.thread(id)] = nil }
+        }
+    }
     static let tabLimit = 20
     private(set) var tabs: [ThreadTab] = []
     private(set) var tabIndex = 0
@@ -99,7 +110,20 @@ enum PostingState: Equatable {
     @ObservationIgnored private var beforeEmpty: UUID?
     /// キーは `ThreadTab.key`。画面の状態なので、観測も保存もしない
     @ObservationIgnored private(set) var positions: [UUID: ReadingPosition] = [:]
-    private(set) var notice: String?
+    /// 出している知らせ。ほかに知らせがなければ、自動更新が止まっていることを出す
+    private(set) var notice: String? {
+        get { message ?? stoppedNotice }
+        set { message = newValue }
+    }
+    private var message: String?
+    /// 最後に出した残り秒数の知らせ
+    @ObservationIgnored private var waitNotice: String?
+    /// 自動更新が止まっている相手と、それぞれの理由
+    private var stopped: [Request: String] = [:] { didSet { stoppedWait = "" } }
+    /// 再読み込みが間隔待ちで断られたときに、止まっている知らせに添える
+    private var stoppedWait = ""
+    /// 裏の取得中に頼まれたもの。値は手動の更新かどうか
+    @ObservationIgnored private var requested: [Request: Bool] = [:]
     var filter = ""
     private var failure: (message: String, request: Request)?
     /// 送ったスレごとの状況と、送った内容
@@ -116,6 +140,8 @@ enum PostingState: Equatable {
     private var state = AppState()
     private var listed: [ThreadSummary] = []
     private var loading: Set<Request> = []
+    /// 裏で取っているもの（自動更新、返信の確認）。画面を描き直さないように、観測させず `loading` にも入れない
+    @ObservationIgnored private var quiet: Set<Request> = []
     /// 走っている取得の終わりを待つもの
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<Void, Never>]] = [:]
     /// 書き込みかスレ立てに成功した
@@ -128,6 +154,8 @@ enum PostingState: Equatable {
     @ObservationIgnored private var reasons: [Request: String] = [:]
     /// 開いているスレを取りに行った結果
     @ObservationIgnored var didFetch: (_ added: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
+    /// 選んでいる板の一覧を取りに行った結果
+    @ObservationIgnored var didFetchList: (_ changed: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
 
     @ObservationIgnored private(set) var saveTask: Task<Void, Never>?
     @ObservationIgnored var saveDelay = Duration.seconds(1)
@@ -206,20 +234,63 @@ enum PostingState: Equatable {
     func isLoading(_ id: ThreadID) -> Bool { loading.contains(.thread(id)) }
 
     /// 今の知らせが通信の失敗なら、同じものを取り直せる
-    var canRetry: Bool { notice != nil && notice == failure?.message }
+    var canRetry: Bool { notice != nil && (message == nil || message == failure?.message) }
 
-    func dismissNotice() { notice = nil }
+    func dismissNotice() {
+        if message != nil { message = nil } else { stopped = [:] }
+    }
 
+    private var stoppedNotice: String? {
+        var thread: String?, list: String?
+        for (request, reason) in stopped {
+            if case .thread = request { thread = reason } else { list = reason }
+        }
+        func text(_ name: String, _ reason: String) -> String { "\(name)の自動更新を止めました。\(reason)" }
+        let body: String
+        switch (thread, list) {
+        case (nil, nil): return nil
+        case (let thread?, nil): body = text("スレ", thread)
+        case (nil, let list?): body = text("スレ一覧", list)
+        case (let thread?, let list?):
+            body = thread == list ? text("スレとスレ一覧", thread) : text("スレ", thread) + "。" + text("スレ一覧", list)
+        }
+        return stoppedWait.isEmpty ? body : "\(body)（\(stoppedWait)）"
+    }
+
+    /// 失敗の知らせの相手と、自動更新が止まっている相手をすべて取り直す
     func retry() async {
-        guard let request = failure?.request else { return }
+        var targets = Set(stopped.keys)
+        if message != nil || stopped.isEmpty, let request = failure?.request { targets.insert(request) }
+        guard !targets.isEmpty else { return }
         notice = nil
-        switch request {
-        case .menu:
+        stoppedWait = ""
+        var waits: [TimeInterval] = []
+        // 止まっていない相手の失敗。後の相手の残り秒数で上書きされるので控える
+        var other: (message: String, request: Request)?
+        func keepOther() {
+            if let failure, message == failure.message, stopped[failure.request] == nil { other = failure }
+        }
+        if targets.contains(.menu) {
             await loadMenu()
-        case .list:
-            if case .board(let board) = selection { await loadList(board, manual: true) }
-        case .thread:
-            if let thread { await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true) }
+            keepOther()
+        }
+        if targets.contains(where: { if case .thread = $0 { true } else { false } }), let thread {
+            waits.append(await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true) ?? 0)
+            keepOther()
+        }
+        if targets.contains(where: { if case .list = $0 { true } else { false } }), case .board(let board) = selection {
+            waits.append(await loadList(board, manual: true))
+            keepOther()
+        }
+        // 止まったままの相手があれば、残り秒数や失敗の知らせで隠さず、何が止まっているかと再読み込みを出す
+        guard !stopped.isEmpty else { return }
+        let wait = waits.max() ?? 0
+        if wait > 0 { stoppedWait = Self.waitMessage(wait) }
+        if let other {
+            (failure, message) = (other, other.message)
+        } else if waits.contains(where: { $0 > 0 && message == Self.waitMessage($0) })
+                    || failure.map({ stopped[$0.request] != nil && message == $0.message }) == true {
+            message = nil
         }
     }
 
@@ -428,11 +499,24 @@ enum PostingState: Equatable {
         return await loadThread(thread.id, host: thread.host, openedAt: now(), manual: false, auto: true) ?? 0
     }
 
-    func autoRefreshStopped(_ error: any Error) {
-        guard let id = thread?.id else { return }
-        let message = "自動更新を止めました。" + Self.message("読み込めませんでした", error)
-        notice = message
-        failure = (message, .thread(id))
+    /// 選んでいる板の一覧を取り直す。間隔が足りなくて取らなければ、残りの秒数を返す
+    func autoRefreshList() async -> TimeInterval {
+        guard case .board(let board) = selection else { return 0 }
+        return await loadList(board, manual: false, auto: true)
+    }
+
+    func autoRefreshStopped(_ error: any Error, list: Bool = false) {
+        let request: Request
+        if list, case .board(let board) = selection {
+            request = .list(board.directory)
+        } else if !list, let id = thread?.id {
+            request = .thread(id)
+        } else {
+            return
+        }
+        stopped[request] = Self.message("読み込めませんでした", error)
+        // 隠れている知らせを出すために消すのは、この相手の失敗か残り秒数だけ
+        if message == waitNotice || (failure?.request == request && message == failure?.message) { message = nil }
     }
 
     func toggleFavorite(_ board: Board) {
@@ -687,6 +771,10 @@ enum PostingState: Equatable {
     /// 一覧を1回だけ更新して、立てたスレを探す。1つに決まらなければ nil
     private func findCreated(_ creation: Creation) async -> ThreadID? {
         let board = creation.board
+        // 送る前から走っている自動更新には立てたスレが入らないことがあるので、終わるのを待つ
+        while loading.contains(.list(board.directory)) || quiet.contains(.list(board.directory)) {
+            await withCheckedContinuation { waiting[.list(board.directory), default: []].append($0) }
+        }
         let wait = await gate.waitTime(for: .list(board.directory), now: now())
         if wait > 0 { await sleep(.seconds(wait + 0.1)) }
         await loadList(board, manual: false)
@@ -735,10 +823,10 @@ enum PostingState: Equatable {
 
     private func reload(afterPostingTo id: ThreadID) async {
         // 送る前から走っている取得には自分のレスが入らないことがあるので、終わるのを待つ
-        while loading.contains(.thread(id)) {
+        while loading.contains(.thread(id)) || quiet.contains(.thread(id)) {
             await withCheckedContinuation { waiting[.thread(id), default: []].append($0) }
         }
-        let wait = await gate.waitTime(for: .thread(id), now: now())
+        let wait = await gate.waitTime(for: .thread(id), now: now(), success: preferences.refreshInterval)
         // 時計の端数で待ち時間が残ると、更新されないまま終わる
         if wait > 0 { await sleep(.seconds(wait + 0.1)) }
         guard let thread, thread.id == id else { return }
@@ -786,7 +874,7 @@ enum PostingState: Equatable {
             followServers()
         } catch {
             // 起動時の保存データの知らせは残す
-            if notice == nil { fail(.menu, error) }
+            if message == nil { fail(.menu, error) }
         }
     }
 
@@ -812,24 +900,47 @@ enum PostingState: Equatable {
         if moved { saveTabs() }
     }
 
+    private static func directory(_ item: SidebarItem?) -> String? {
+        if case .board(let board) = item { board.directory } else { nil }
+    }
+
     private func menuBoard(_ directory: String) -> Board? {
         categories.lazy.flatMap(\.boards).first { $0.directory == directory }
     }
 
-    private func loadList(_ board: Board, manual: Bool) async {
+    @discardableResult
+    private func loadList(_ board: Board, manual: Bool, auto: Bool = false) async -> TimeInterval {
         let request = Request.list(board.directory)
         // 読み込み中にサーバー名が変わっても同じ板とみなす
         var isSelected: Bool {
             if case .board(let current) = selection { current.directory == board.directory } else { false }
         }
-        guard loading.insert(request).inserted else { return }
-        defer { loading.remove(request) }
-        let wait = await gate.waitTime(for: request, now: now())
+        // 自動の取得中に頼まれたら、その結果を頼まれた分として知らせる
+        if !auto, quiet.remove(request) != nil {
+            requested[request] = manual
+            loading.insert(request)
+            return 0
+        }
+        guard !loading.contains(request), !quiet.contains(request) else { return 0 }
+        if auto { quiet.insert(request) } else { loading.insert(request) }
+        defer {
+            if loading.contains(request) { loading.remove(request) }
+            quiet.remove(request)
+            requested[request] = nil
+            waiting.removeValue(forKey: request)?.forEach { $0.resume() }
+        }
+        var manual = manual
+        var wait = await gate.waitTime(for: request, now: now(), floor: auto ? 30 : 0)
+        // 測る間に頼まれていたら、頼まれた分として下限なしで測り直す
+        if auto, !quiet.contains(request) {
+            manual = requested[request] ?? false
+            wait = await gate.waitTime(for: request, now: now())
+        }
         guard wait == 0 else {
-            if isSelected {
-                if manual { notice = Self.waitMessage(wait) } else if listed.isEmpty { explainEmpty(wait, request) }
+            if isSelected, !quiet.contains(request) {
+                if manual { showWait(wait) } else if listed.isEmpty { explainEmpty(wait, request) }
             }
-            return
+            return wait
         }
         do {
             let data = try await client.subjects(of: board)
@@ -839,12 +950,27 @@ enum PostingState: Equatable {
             reasons[request] = nil
             saveCache(data, "\(board.directory)/subject.txt")
             boardLists[board.directory] = (now(), Set(threads.map(\.id.key)))
-            if isSelected { listed = threads }
+            if isSelected {
+                if stopped[request] != nil { stopped[request] = nil }
+                let isAuto = quiet.contains(request)
+                // 勢いは時刻で変わるので数えない。並びだけの違いも変化にしない
+                let changed = Set(threads) != Set(listed)
+                // 差分がなければ、画面を描き直させない
+                if !isAuto || threads != listed { listed = threads }
+                if isAuto, failure?.request == request, message == failure?.message { message = nil }
+                didFetchList(changed, nil, isAuto)
+            }
         } catch {
             await gate.recordFailure(request, now: now())
             reasons[request] = Self.message("読み込めませんでした", error)
-            if isSelected { fail(request, error) }
+            if isSelected {
+                // 自動の失敗は、止めるときにだけ知らせる
+                let isAuto = quiet.contains(request)
+                if !isAuto { fail(request, error) }
+                didFetchList(false, error, isAuto)
+            }
         }
+        return 0
     }
 
     @discardableResult
@@ -852,14 +978,31 @@ enum PostingState: Equatable {
                             auto: Bool = false, countsFailure: Bool = true) async -> TimeInterval? {
         let request = Request.thread(id)
         var isOpen: Bool { thread?.id == id }
-        guard loading.insert(request).inserted else { return 0 }
+        let background = auto || !countsFailure
+        // 裏の取得中に頼まれたら、その結果を頼まれた分として知らせる
+        if !background, quiet.remove(request) != nil {
+            requested[request] = manual
+            loading.insert(request)
+            return 0
+        }
+        guard !loading.contains(request), !quiet.contains(request) else { return 0 }
+        if background { quiet.insert(request) } else { loading.insert(request) }
         defer {
-            loading.remove(request)
+            if loading.contains(request) { loading.remove(request) }
+            quiet.remove(request)
+            requested[request] = nil
             waiting.removeValue(forKey: request)?.forEach { $0.resume() }
         }
-        let wait = await gate.waitTime(for: request, now: now())
+        var manual = manual
+        var wait = await gate.waitTime(for: request, now: now(), success: preferences.refreshInterval,
+                                       floor: auto ? 30 : 0)
+        // 測る間に頼まれていたら、頼まれた分として下限なしで測り直す
+        if background, !quiet.contains(request) {
+            manual = requested[request] ?? false
+            wait = await gate.waitTime(for: request, now: now(), success: preferences.refreshInterval)
+        }
         guard wait == 0 else {
-            if isOpen, !auto { explainWait(wait, id, manual: manual) }
+            if isOpen, !quiet.contains(request) { explainWait(wait, id, manual: manual) }
             return wait
         }
         let cached = (try? logs.data(for: id)).map {
@@ -873,11 +1016,12 @@ enum PostingState: Equatable {
             await gate.recordSuccess(request, now: now())
             reasons[request] = nil
             // 取れたのだから、過去ログではなかった
-            if result != .gone, state.gone.remove(id.storageKey) != nil {
+            if result != .gone, state.gone.contains(id.storageKey) {
+                state.gone.remove(id.storageKey)
                 changed()
                 if isOpen {
                     thread?.isGone = false
-                    if notice == Self.goneNotice { notice = nil }
+                    if message == Self.goneNotice { message = nil }
                 }
             }
             switch result {
@@ -907,21 +1051,24 @@ enum PostingState: Equatable {
                 remember(id, host: host, log: log, lastModified: lastModified, openedAt: openedAt)
                 if isOpen {
                     added = log.posts.count > thread?.posts.count ?? 0
-                    show(log, auto: auto)
+                    show(log, auto: quiet.contains(request))
                 }
                 find(started, in: log.posts, of: id)
                 // 自分のレスの番号が分かった後で調べる
                 report(log.posts, of: id, after: previous)
             }
             if isOpen {
+                if stopped[request] != nil { stopped[request] = nil }
+                let auto = quiet.contains(request)
                 // 自動の取得が成功したら、前の失敗の知らせは古い
-                if auto, failure?.request == request, notice == failure?.message { notice = nil }
+                if auto, failure?.request == request, message == failure?.message { message = nil }
                 didFetch(added, nil, auto)
             }
         } catch {
             await gate.recordFailure(request, now: now())
             reasons[request] = Self.message("読み込めませんでした", error)
             if isOpen {
+                let auto = quiet.contains(request)
                 // 自動の失敗は、止めるときにだけ知らせる
                 if !auto { fail(request, error) }
                 if !auto || countsFailure { didFetch(false, error, auto) }
@@ -934,7 +1081,7 @@ enum PostingState: Equatable {
     /// 間隔待ちで取らないとき。黙って空白や知らせなしにしない
     private func explainWait(_ wait: TimeInterval, _ id: ThreadID, manual: Bool) {
         if manual {
-            notice = Self.waitMessage(wait)
+            showWait(wait)
         } else if isGone(id) {
             notice = Self.goneNotice
         } else if thread?.posts.isEmpty == true {
@@ -948,7 +1095,7 @@ enum PostingState: Equatable {
             notice = message
             failure = (message, request)
         } else {
-            notice = Self.waitMessage(wait)
+            showWait(wait)
         }
     }
 
@@ -961,7 +1108,8 @@ enum PostingState: Equatable {
         }
         if !log.title.isEmpty { open.title = log.title }
         open.posts = log.posts
-        thread = open
+        // 同じ内容なら渡し直さない
+        if open.posts != thread?.posts || open.title != thread?.title { thread = open }
         if tabs[tabIndex].title != open.title {
             tabs[tabIndex].title = open.title
             saveTabs()
@@ -1038,6 +1186,11 @@ enum PostingState: Equatable {
 
     private func saveFailed(_ error: any Error) {
         notice = "保存できませんでした（\(error.localizedDescription)）"
+    }
+
+    private func showWait(_ wait: TimeInterval) {
+        waitNotice = Self.waitMessage(wait)
+        notice = waitNotice
     }
 
     private static func waitMessage(_ wait: TimeInterval) -> String {

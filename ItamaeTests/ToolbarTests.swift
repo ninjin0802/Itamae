@@ -174,6 +174,8 @@ import Testing
     @Test func 自動更新と自動スクロールはボタンとメニューで切り替える() async throws {
         let m = Main(); defer { m.clean() }
         let refresh = try #require(try m.item("autoRefresh").view as? NSButton)
+        #expect(refresh.state == .on)
+        m.controller.toggleAutoRefresh(nil)
         let follow = try #require(try m.item("autoScroll").view as? NSButton)
         #expect(refresh.accessibilityLabel() == "自動更新" && follow.accessibilityLabel() == "自動スクロール")
         #expect(refresh.state == .off && follow.state == .off && !follow.isEnabled)

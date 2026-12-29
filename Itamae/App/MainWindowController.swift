@@ -54,7 +54,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     let titleSearch: TitleSearchSheet
     var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
-    private let autoRefresh: AutoRefresh
+    private let autoRefresh, listRefresh: AutoRefresh
     private let refreshButton = NSButton()
     private let followButton = NSButton()
     private let mode = NSToolbarItemGroup(itemIdentifier: Item.mode, titles: ["番号順", "ツリー"], selectionMode: .selectOne,
@@ -69,6 +69,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         threadList = ThreadListViewController(model: model, preferences: preferences)
         posts = PostsViewController(model: model, preferences: preferences)
         autoRefresh = AutoRefresh(model: model, preferences: preferences, now: { Date() })
+        listRefresh = AutoRefresh(model: model, preferences: preferences, now: { Date() }, list: true)
         titleSearch = TitleSearchSheet(search: TitleSearch(transport: searchTransport, version: AppInfo.version))
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
@@ -108,6 +109,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             return true
         }
         autoRefresh.isWindowVisible = { [weak window] in window?.occlusionState.contains(.visible) == true }
+        listRefresh.isWindowVisible = autoRefresh.isWindowVisible
         posts.isWindowVisible = autoRefresh.isWindowVisible
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(screensDidSleep),
@@ -200,12 +202,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         autoRefresh.schedule()
+        listRefresh.schedule()
         posts.scheduleRead()
     }
 
-    @objc private func screensDidSleep() { autoRefresh.screensAsleep = true }
+    @objc private func screensDidSleep() { (autoRefresh.screensAsleep, listRefresh.screensAsleep) = (true, true) }
 
-    @objc private func screensDidWake() { autoRefresh.screensAsleep = false }
+    @objc private func screensDidWake() { (autoRefresh.screensAsleep, listRefresh.screensAsleep) = (false, false) }
 
     // MARK: - ツールバー
 
@@ -449,7 +452,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             button.contentTintColor = isOn ? .controlAccentColor : nil
         }
         followButton.isEnabled = posts.canFollow
-        refreshButton.toolTip = "自動更新（⇧⌘R）"
+        refreshButton.toolTip = "スレとスレ一覧の自動更新（⇧⌘R）"
         followButton.toolTip = "自動スクロール（⇧⌘L）"
     }
 

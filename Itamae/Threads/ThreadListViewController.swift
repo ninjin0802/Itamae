@@ -25,6 +25,8 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         let openID: ThreadID?
         let compact, isLoading, isFiltering: Bool
         let accent: String?
+        /// 並び順と絞り込み。変わったときは、見ていた行を追わない
+        let order: String
     }
 
     private let model: AppModel
@@ -35,6 +37,9 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     private(set) var rows: [ThreadRow] = []
     private var compact = false
     private var accent: String?
+    private var order = ""
+    /// 取り直しの後に保っている行と、そのときに合わせた位置
+    private var held: (id: ThreadID, gap: CGFloat, y: CGFloat)?
     private var selection: SidebarItem?
     /// キーで選んで、まだ開いていない行
     private var pending: ThreadID?
@@ -83,6 +88,9 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        table.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(tableResized),
+                                               name: NSView.frameDidChangeNotification, object: table)
         Task { [weak self, model, preferences] in
             for await state in Observations({
                 State(selection: model.selection,
@@ -92,7 +100,8 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
                                     mark: model.selection == .saved ? model.mark($0.id) : nil)
                       },
                       openID: model.thread?.id, compact: preferences.compactRows, isLoading: model.isLoading,
-                      isFiltering: !model.filter.isEmpty, accent: preferences.accent)
+                      isFiltering: !model.filter.isEmpty, accent: preferences.accent,
+                      order: "\(preferences.threadSort) \(preferences.threadAscending) \(model.filter)")
             }) {
                 guard let self else { return }
                 render(state)
@@ -104,11 +113,17 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         isSyncing = true
         defer { isSyncing = false }
         if state.rows != rows || state.compact != compact || state.accent != accent {
+            // 取り直しで行が動いても、上端に見えていたスレを同じ所に置く
+            let seen = state.selection == selection && state.order == order ? visibleFromTop() : []
             accent = state.accent
             rows = state.rows
             compact = state.compact
+            // 作り直しの途中の大きさの変化では合わせない
+            held = nil
             table.reloadData()
+            restore(seen)
         }
+        order = state.order
         if state.selection != selection {
             delay.cancel()
             pending = nil
@@ -127,6 +142,44 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         }
         placeholder.stringValue = Self.placeholder(state)
         placeholder.isHidden = placeholder.stringValue.isEmpty
+    }
+
+    /// 一番上を見ているときは空。そのまま一番上に置く
+    private func visibleFromTop() -> [(id: ThreadID, gap: CGFloat)] {
+        guard let scroll = table.enclosingScrollView else { return [] }
+        let bounds = scroll.contentView.bounds
+        let top = bounds.minY + scroll.contentInsets.top
+        guard top > 0 else { return [] }
+        // 利用者が動かしていなければ、前に保った行を使う。直後の行の高さは仮で、選び直すと違う行になる
+        let kept = held.flatMap { abs(bounds.minY - $0.y) < 0.5 ? (id: $0.id, gap: $0.gap) : nil }
+        return (kept.map { [$0] } ?? []) + rows.indices.compactMap { row in
+            let rect = table.rect(ofRow: row)
+            return rect.maxY > top && rect.minY < bounds.maxY ? (rows[row].id, rect.minY - bounds.minY) : nil
+        }
+    }
+
+    private func restore(_ seen: [(id: ThreadID, gap: CGFloat)]) {
+        // 並べ直しで位置が詰められるので、保つ行を覚える前に済ませる
+        table.layoutSubtreeIfNeeded()
+        held = seen.first { old in rows.contains { $0.id == old.id } }.map { ($0.id, $0.gap, 0) }
+        scrollToHeld()
+    }
+
+    private func scrollToHeld() {
+        guard let scroll = table.enclosingScrollView, let held, let row = rows.firstIndex(where: { $0.id == held.id })
+        else { return }
+        var bounds = scroll.contentView.bounds
+        bounds.origin.y = table.rect(ofRow: row).minY - held.gap
+        let origin = scroll.contentView.constrainBoundsRect(bounds).origin
+        self.held?.y = origin.y
+        scroll.contentView.scroll(to: origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    // 作り直した行の高さは初めは仮の値で、後から変わると見ていた行がずれる。利用者が動かすまでは合わせ直す
+    @objc private func tableResized() {
+        guard let held, let y = table.enclosingScrollView?.contentView.bounds.minY else { return }
+        if abs(y - held.y) < 0.5 { scrollToHeld() } else { self.held = nil }
     }
 
     private static func placeholder(_ state: State) -> String {

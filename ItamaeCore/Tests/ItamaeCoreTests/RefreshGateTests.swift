@@ -33,3 +33,13 @@ private let start = Date(timeIntervalSince1970: 1_000_000)
     #expect(await gate.waitTime(for: id, now: start - 3600) == 10)
     #expect(await gate.waitTime(for: id, now: start - 3590) == 0)
 }
+
+@Test func 成功の後の間隔は指定でき失敗の後は下限より短くしない() async {
+    let gate = RefreshGate<ThreadID>()
+    await gate.recordSuccess(id, now: start)
+    #expect(await gate.waitTime(for: id, now: start, success: 1, floor: 30) == 1)
+    for expected: TimeInterval in [30, 30, 40] {
+        await gate.recordFailure(id, now: start)
+        #expect(await gate.waitTime(for: id, now: start, success: 1, floor: 30) == expected)
+    }
+}

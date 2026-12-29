@@ -54,6 +54,25 @@ import Testing
         #expect(reopened.sizeLabel.stringValue == "18 pt")
     }
 
+    @Test func 自動更新の間隔は初め5秒で範囲に収めて覚え戻すと5秒() {
+        let s = Screen(); defer { s.clean() }
+        let c = settings(s)
+        #expect(s.preferences.refreshInterval == 5 && c.interval.doubleValue == 5 && c.intervalLabel.stringValue == "5 秒")
+        #expect(c.interval.minValue == 1 && c.interval.maxValue == 10 && c.interval.allowsTickMarkValuesOnly)
+        #expect(c.interval.accessibilityLabel() == "自動更新の間隔" && c.interval.accessibilityValueDescription() == "5 秒")
+        c.interval.doubleValue = 2
+        c.interval.sendAction(c.interval.action, to: c.interval.target)
+        #expect(c.intervalLabel.stringValue == "2 秒" && c.interval.accessibilityValueDescription() == "2 秒")
+        let defaults = UserDefaults(suiteName: s.suite)!
+        #expect(Preferences(defaults: defaults).refreshInterval == 2)
+        for (saved, shown) in [(0.0, 1.0), (99, 10)] {
+            defaults.set(saved, forKey: "refreshInterval")
+            #expect(Preferences(defaults: defaults).refreshInterval == shown)
+        }
+        s.preferences.reset()
+        #expect(s.preferences.refreshInterval == 5)
+    }
+
     @Test func ほかで変えた値が設定画面に出る() async throws {
         let s = Screen(); defer { s.clean() }
         let c = settings(s)

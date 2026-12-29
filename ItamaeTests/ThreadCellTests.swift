@@ -73,9 +73,10 @@ private actor ListTransport: HTTPTransport {
         list.loadViewIfNeeded()
         try await wait { list.placeholder.stringValue == "左の一覧から板を選んでください" }
 
-        await transport.set([(a, "A", 1), (b, "B", 1)])
+        let c = ThreadID(board: a.board, key: "1700000003")!, d = ThreadID(board: a.board, key: "1700000004")!
+        await transport.set([(a, "A", 1), (b, "B", 1), (c, "C", 1), (d, "D", 1)])
         await model.select(.board(board))
-        try await wait { list.rows.map(\.id) == [a, b] }
+        try await wait { list.rows.map(\.id) == [a, b, c, d] }
         #expect(list.placeholder.isHidden)
         list.view.frame = NSRect(x: 0, y: 0, width: 310, height: 60)
         list.view.layoutSubtreeIfNeeded()
@@ -86,12 +87,14 @@ private actor ListTransport: HTTPTransport {
         list.table.selectRowIndexes([1], byExtendingSelection: false)
         try await wait { model.thread?.title == "title" }
 
-        await transport.set([(b, "B", 2), (a, "A", 1)])
+        let gap = list.table.rect(ofRow: 0).minY - clip.bounds.origin.y
+        await transport.set([(b, "B", 2), (a, "A", 1), (c, "C", 1), (d, "D", 1)])
         now += 11
         await model.select(.board(board))
-        try await wait { list.rows.map(\.id) == [b, a] }
+        try await wait { list.rows.map(\.id) == [b, a, c, d] }
         #expect(list.table.selectedRow == 0)
-        #expect(clip.bounds.origin.y == 20)
+        // 上端に見えていた A が同じ所に残る
+        #expect(abs(list.table.rect(ofRow: 1).minY - clip.bounds.origin.y - gap) < 1)
         #expect(await transport.requests.filter { $0.hasSuffix(".dat") }.count == 1)
     }
 

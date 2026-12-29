@@ -44,6 +44,7 @@ final class SettingsWindowController: NSWindowController {
         let ascending: Bool
         let media: Preferences.MediaDisplay
         let notifies: Bool
+        let interval: Double
     }
 
     private static let appearances: [(Preferences.Appearance, String)] = [(.auto, "自動"), (.light, "ライト"), (.dark, "ダーク")]
@@ -60,6 +61,8 @@ final class SettingsWindowController: NSWindowController {
     let appearance = NSPopUpButton(), font = NSPopUpButton(), spacing = NSPopUpButton(), accent = NSPopUpButton()
     let rows = NSPopUpButton(), sort = NSPopUpButton(), direction = NSPopUpButton(), media = NSPopUpButton()
     let size = NSStepper()
+    let interval = NSSlider()
+    let intervalLabel = NSTextField(labelWithString: "")
     let notifies = NSButton(checkboxWithTitle: "自分への返信を通知する", target: nil, action: nil)
     let sizeLabel = NSTextField(labelWithString: "")
     let logSize = NSTextField(labelWithString: "")
@@ -86,7 +89,12 @@ final class SettingsWindowController: NSWindowController {
             ("行間", spacing), ("強調の色", accent),
         ])
         addTab("一覧", "list.bullet", [("スレ一覧の行の高さ", rows), ("スレの並び順", sort), ("スレの並びの向き", direction)])
-        addTab("レス", "text.bubble", [("画像の自動表示", media)])
+        let note = NSTextField(labelWithString: "短くすると 5ch に遮断されることがあります")
+        note.textColor = .secondaryLabelColor
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        addTab("レス", "text.bubble", [
+            ("画像の自動表示", media), ("自動更新の間隔", NSStackView(views: [interval, intervalLabel])), ("", note),
+        ])
         addTab("通知", "bell", [("通知", notifies)])
         status.textColor = .secondaryLabelColor
         status.preferredMaxLayoutWidth = 260
@@ -143,7 +151,7 @@ final class SettingsWindowController: NSWindowController {
     private static func state(of p: Preferences) -> State {
         State(appearance: p.appearance, fontName: p.fontName, fontSize: p.fontSize, spacing: p.lineSpacing,
               accent: p.accent, compact: p.compactRows, sort: p.threadSort, ascending: p.threadAscending, media: p.mediaDisplay,
-              notifies: p.notifiesReplies)
+              notifies: p.notifiesReplies, interval: p.refreshInterval)
     }
 
     private func makeControls() {
@@ -178,7 +186,14 @@ final class SettingsWindowController: NSWindowController {
         size.valueWraps = false
         size.setAccessibilityLabel("文字の大きさ")
 
-        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies] as [NSControl] {
+        interval.minValue = Preferences.refreshIntervals.lowerBound
+        interval.maxValue = Preferences.refreshIntervals.upperBound
+        interval.numberOfTickMarks = Int(interval.maxValue - interval.minValue) + 1
+        interval.allowsTickMarkValuesOnly = true
+        interval.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        interval.setAccessibilityLabel("自動更新の間隔")
+
+        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies, interval] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -230,6 +245,13 @@ final class SettingsWindowController: NSWindowController {
         direction.selectItem(at: state.ascending ? 1 : 0)
         media.selectItem(at: Self.mediaDisplays.firstIndex { $0.0 == state.media } ?? 1)
         notifies.state = state.notifies ? .on : .off
+        interval.doubleValue = state.interval
+        showInterval(state.interval)
+    }
+
+    private func showInterval(_ seconds: Double) {
+        intervalLabel.stringValue = "\(Int(seconds)) 秒"
+        interval.setAccessibilityValueDescription(intervalLabel.stringValue)
     }
 
     // 変えた項目だけを書く。ほかの項目まで書くと、初期値が保存されてしまう
@@ -247,6 +269,9 @@ final class SettingsWindowController: NSWindowController {
         case direction: preferences.threadAscending = direction.indexOfSelectedItem == 1
         case media: preferences.mediaDisplay = Self.mediaDisplays[media.indexOfSelectedItem].0
         case notifies: preferences.notifiesReplies = notifies.state == .on
+        case interval:
+            preferences.refreshInterval = interval.doubleValue
+            showInterval(preferences.refreshInterval)
         default: break
         }
     }
