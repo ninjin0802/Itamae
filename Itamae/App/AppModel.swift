@@ -21,7 +21,8 @@ struct OpenThread {
 /// タブ1つ。解析したレスは持たず、見せているタブの中身は `AppModel.thread` にある
 struct ThreadTab {
     let key = UUID()
-    var id: ThreadID
+    /// nil は、まだ何も開いていない空のタブ
+    var id: ThreadID?
     var host, title: String
     /// 開いたスレの順と、今いる位置。保存しない
     var history: [(id: ThreadID, host: String)]
@@ -32,6 +33,12 @@ struct ThreadTab {
         self.host = host
         self.title = title
         history = [(id, host)]
+    }
+
+    init() {
+        host = ""
+        title = "新しいタブ"
+        history = []
     }
 }
 
@@ -85,6 +92,8 @@ enum PostingState: Equatable {
     private(set) var tabs: [ThreadTab] = []
     private(set) var tabIndex = 0
     var tab: ThreadTab? { tabs.indices.contains(tabIndex) ? tabs[tabIndex] : nil }
+    /// 空のタブを出す前に見ていたタブ。空のタブは保存しないので、代わりにこれを選んでいたことにする
+    @ObservationIgnored private var beforeEmpty: UUID?
     /// キーは `ThreadTab.key`。画面の状態なので、観測も保存もしない
     @ObservationIgnored private(set) var positions: [UUID: ReadingPosition] = [:]
     private(set) var notice: String?
@@ -216,17 +225,15 @@ enum PostingState: Equatable {
     func open(_ id: ThreadID, host: String, newTab: Bool = false) async {
         notice = nil
         if tab?.id != id, let index = tabs.firstIndex(where: { $0.id == id }) { return await selectTab(index) }
-        if tabs.isEmpty || (newTab && tab?.id != id) {
-            guard tabs.count < Self.tabLimit else {
-                notice = "タブは \(Self.tabLimit) 個までです。どれかを閉じてから開いてください"
-                return
-            }
+        // 空のタブにいれば、新しいタブで開くときもそこに出す
+        if tabs.isEmpty || (newTab && tab?.id != nil && tab?.id != id) {
+            guard canAddTab() else { return }
             tabs.append(ThreadTab(id: id, host: host))
             tabIndex = tabs.count - 1
         } else if tabs[tabIndex].id != id {
             // ほかから開いたら、先の履歴は捨てる
             tabs[tabIndex].history = tabs[tabIndex].history.prefix(tabs[tabIndex].position + 1) + [(id, host)]
-            tabs[tabIndex].position += 1
+            tabs[tabIndex].position = tabs[tabIndex].history.count - 1
             replaceThread(id)
         }
         await present(host: host)
@@ -257,9 +264,30 @@ enum PostingState: Equatable {
         await present()
     }
 
+    /// 空のタブを右端に足して移る。空のタブは1つまで
+    func newTab() {
+        guard let tab, tab.id != nil, canAddTab() else { return }
+        notice = nil
+        beforeEmpty = tab.key
+        tabs.append(ThreadTab())
+        tabIndex = tabs.count - 1
+        thread = nil
+        saveTabs()
+    }
+
+    private func canAddTab() -> Bool {
+        if tabs.count < Self.tabLimit { return true }
+        notice = "タブは \(Self.tabLimit) 個までです。どれかを閉じてから開いてください"
+        return false
+    }
+
     func selectTab(_ index: Int) async {
-        guard tabs.indices.contains(index), index != tabIndex || thread == nil else { return }
-        tabIndex = index
+        // 起動直後は、選んでいるタブでもまだ出していない
+        guard tabs.indices.contains(index), index != tabIndex || (thread == nil && tab?.id != nil) else { return }
+        let key = tabs[index].key
+        // 空のタブは、離れたら消す
+        if key != tab?.key, tab?.id == nil { tabs.remove(at: tabIndex) }
+        tabIndex = tabs.firstIndex { $0.key == key }!
         notice = nil
         await present()
     }
@@ -306,7 +334,10 @@ enum PostingState: Equatable {
     /// 選んでいるタブのスレを出し、保存したログから読み直して続きを取る
     private func present(host: String? = nil) async {
         guard let tab else { return }
-        let id = tab.id
+        guard let id = tab.id else {
+            thread = nil
+            return saveTabs()
+        }
         let host = host ?? menuBoard(id.board)?.host ?? tab.host
         let openedAt = now()
         tabs[tabIndex].host = host
@@ -336,8 +367,10 @@ enum PostingState: Equatable {
     }
 
     private func saveTabs() {
-        let saved = tabs.map { SavedTab(thread: $0.id.storageKey, host: $0.host, title: $0.title) }
-        let selected = tabs.isEmpty ? nil : tabIndex
+        let kept = tabs.filter { $0.id != nil }
+        let saved = kept.compactMap { tab in tab.id.map { SavedTab(thread: $0.storageKey, host: tab.host, title: tab.title) } }
+        let key = tab?.id == nil ? beforeEmpty : tab?.key
+        let selected = kept.isEmpty ? nil : kept.firstIndex { $0.key == key } ?? kept.count - 1
         guard state.tabs != saved || state.selectedTab != selected else { return }
         state.tabs = saved
         state.selectedTab = selected

@@ -297,7 +297,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     @objc func nextTab(_ sender: Any?) { Task.immediate { await model.selectAdjacentTab(1) } }
 
-    @objc func openInNewTab(_ sender: Any?) { threadList.openInNewTab(row: threadList.table.selectedRow) }
+    @objc func newTab(_ sender: Any?) { model.newTab() }
 
     @objc func nextPost(_ sender: Any?) { selectPost(1) }
 
@@ -417,7 +417,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         case #selector(nextThread(_:)): return canNavigate && model.canGo(1)
         case #selector(refresh(_:)): return window?.attachedSheet == nil
         case #selector(previousTab(_:)), #selector(nextTab(_:)): return canNavigate && model.tabs.count > 1
-        case #selector(openInNewTab(_:)): return canNavigate && threadList.table.selectedRow >= 0
+        case #selector(newTab(_:)): return canNavigate && !model.tabs.isEmpty
         default: break
         }
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }

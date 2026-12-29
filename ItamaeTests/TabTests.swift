@@ -8,7 +8,7 @@ private let viewC = ThreadID(board: "soft", key: "1700000003")!
 private extension Main {
     var bar: TabBar { posts.tabBar }
     var shown: ThreadID? { model.thread?.id }
-    var ids: [ThreadID] { model.tabs.map(\.id) }
+    var ids: [ThreadID?] { model.tabs.map { $0.id as ThreadID? } }
 
     /// 開いて、本文が出るまで待つ
     func show(_ id: ThreadID, _ count: Int, newTab: Bool = false) async throws {
@@ -211,7 +211,7 @@ extension ToolbarTests {
         }
     }
 
-    @Test func スレ一覧はコマンドと右クリックとメニューで新しいタブに開く() async throws {
+    @Test func スレ一覧はコマンドと右クリックで新しいタブに開く() async throws {
         let m = Main(); defer { m.clean() }
         await m.transport.set("https://egg.5ch.io/soft/subject.txt",
                               "\(viewA.key).dat<>A (3)\n\(viewB.key).dat<>B (2)\n")
@@ -235,13 +235,6 @@ extension ToolbarTests {
         menu.performActionForItem(at: 0)
         try await m.wait { m.ids == [viewC, viewA, viewB] && m.shown == viewB }
 
-        // ⌘T は選んでいる行を開く
-        await m.model.closeTab(1)
-        list.table.selectRowIndexes([row], byExtendingSelection: false)
-        let item = try m.entry("ファイル", "新しいタブで開く")
-        #expect(item.keyEquivalent == "t" && m.controller.validateMenuItem(item))
-        NSApp.sendAction(try #require(item.action), to: m.controller, from: item)
-        try await m.wait { m.ids.last == viewA && m.shown == viewA }
     }
 
     @Test func 本文のスレのリンクはコマンドと右クリックで新しいタブに開く() async throws {
@@ -266,5 +259,92 @@ extension ToolbarTests {
         try #require(index >= 0)
         menu.performActionForItem(at: index)
         try await m.wait { m.ids == [viewA, viewB, viewC] && m.shown == viewC }
+    }
+
+    @Test func コマンドTは空のタブを右端に足し次に選んだスレがそこに出る() async throws {
+        let m = Main(); defer { m.clean() }
+        let item = try m.entry("ファイル", "新しいタブ")
+        #expect(item.keyEquivalent == "t" && !m.controller.validateMenuItem(item))
+        try await m.show(viewA, 3)
+        #expect(m.controller.validateMenuItem(item))
+        NSApp.sendAction(try #require(item.action), to: m.controller, from: item)
+        #expect(m.ids == [viewA, nil] && m.model.tabIndex == 1 && m.model.thread == nil)
+        try await m.wait { m.bar.items.map(\.title) == ["題", "新しいタブ"] && !m.posts.placeholder.isHidden
+            && m.posts.scroll.isHidden && m.posts.text.string.isEmpty }
+        // 空のタブは1つまで
+        m.model.newTab()
+        #expect(m.ids == [viewA, nil])
+        try await m.show(viewB, 2)
+        #expect(m.ids == [viewA, viewB] && m.model.tabIndex == 1 && !m.model.canGo(-1))
+        // 「新しいタブで開く」も、空のタブがあればそこに出る
+        m.model.newTab()
+        try await m.show(viewC, 1, newTab: true)
+        #expect(m.ids == [viewA, viewB, viewC])
+    }
+
+    @Test func 空のタブは離れるか閉じると消える() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        try await m.show(viewB, 2, newTab: true)
+        m.model.newTab()
+        await m.model.selectTab(0)
+        #expect(m.ids == [viewA, viewB] && m.shown == viewA)
+        m.model.newTab()
+        await m.model.open(viewB, host: host)
+        #expect(m.ids == [viewA, viewB] && m.shown == viewB)
+        for step in [1, -1] {
+            m.model.newTab()
+            await m.model.selectAdjacentTab(step)
+            #expect(m.ids == [viewA, viewB] && m.shown == (step == 1 ? viewA : viewB))
+        }
+        // ×と⌘W
+        m.model.newTab()
+        await m.model.closeTab(2)
+        #expect(m.ids == [viewA, viewB] && m.shown == viewB)
+        m.model.newTab()
+        m.controller.window!.performClose(try m.entry("ファイル", "閉じる"))
+        try await m.wait { m.ids == [viewA, viewB] && m.shown == viewB }
+    }
+
+    @Test func 空のタブは保存しない() async throws {
+        let m = Main(); defer { m.clean() }
+        for id in [viewA, viewB] { await m.model.open(id, host: host, newTab: true) }
+        await m.model.selectTab(0)
+        m.model.newTab()
+        m.model.moveTab(from: 2, to: 0)
+        m.model.flush()
+        let model = AppModel(directory: m.folder, transport: DatTransport(), preferences: m.preferences,
+                             version: "0.1.0", now: { Date() })
+        #expect(model.tabs.map(\.id) == [viewA, viewB] && model.tabIndex == 0)
+    }
+
+    @Test func 空のタブには前のスレが混ざらず戻ると読んでいた位置になる() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.model.open(viewC, host: host)
+        try await m.show(viewA, 60)
+        m.posts.openCompose()
+        m.posts.closeCompose()
+        m.scroll(to: try #require(m.posts.top(of: 30)) + 7)
+        let before = m.gap(30)
+        m.posts.openCompose()
+        await m.transport.set(datURL(viewA), dat(61))
+        await m.transport.hold(datURL(viewA))
+        m.now += 11
+        let task = Task { await m.model.refresh() }
+        await m.transport.waitFor(datURL(viewA))
+        m.model.newTab()
+        try await m.wait { m.posts.text.string.isEmpty && !m.posts.isComposeOpen }
+        await m.transport.release(datURL(viewA))
+        await task.value
+        let requests = await m.transport.requests.count
+        // ⌘R、自動更新、書き込み、⌘[ は前のスレに効かない
+        await m.model.refresh()
+        _ = await m.model.autoRefresh()
+        m.posts.openCompose()
+        await m.model.go(-1)
+        #expect(await m.transport.requests.dropFirst(requests).allSatisfy { !$0.hasSuffix(".dat") })
+        #expect(m.model.thread == nil && !m.model.canGo(-1) && !m.posts.isComposeOpen && m.posts.ranges.isEmpty)
+        try await m.go(tab: 0, count: 61)
+        try await m.wait { abs(m.gap(30) - before) < 1 }
     }
 }

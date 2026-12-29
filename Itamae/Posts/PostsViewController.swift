@@ -509,6 +509,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             replace(NSRange(location: 0, length: text.textStorage!.length), with: NSAttributedString())
             finishLayout()
             scrollTo(0)
+            // 空のタブには書き込み先がない
+            if state.id == nil { setCompose(open: false) }
         }
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
