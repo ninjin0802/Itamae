@@ -37,7 +37,10 @@ final class FindBar: NSStackView, NSSearchFieldDelegate {
         setViews([field, count, button("chevron.up", "前を検索", #selector(previous)),
                   button("chevron.down", "次を検索", #selector(next as () -> Void)),
                   button("xmark", "検索を閉じる", #selector(close))], in: .leading)
-        edgeInsets = NSEdgeInsets(top: 6, left: 28, bottom: 6, right: 12)
+        edgeInsets = NSEdgeInsets(top: 0, left: 28, bottom: 0, right: 12)
+        // 横並びの NSStackView は上下の edgeInsets を守らず、欄の上端がツールバーの境目に接する
+        field.topAnchor.constraint(equalTo: topAnchor, constant: 8).isActive = true
+        field.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6).isActive = true
         isHidden = true
     }
 
