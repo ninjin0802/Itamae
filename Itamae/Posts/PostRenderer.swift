@@ -10,6 +10,16 @@ extension NSAttributedString.Key {
     static let postThread = NSAttributedString.Key("itamaeThread")
 }
 
+extension NSColor {
+    /// カード表示の地とカード。意味の名前に合う組がないので、ここだけで定義する
+    static let postPage = dynamic(light: 0.945, dark: 0.11)
+    static let postCard = dynamic(light: 1, dark: 0.17)
+
+    private static func dynamic(light: CGFloat, dark: CGFloat) -> NSColor {
+        NSColor(name: nil) { NSColor(white: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light, alpha: 1) }
+    }
+}
+
 struct PostStyle: Equatable, Sendable {
     let fontName: String?
     let fontSize: Double
@@ -28,8 +38,9 @@ enum PostRenderer {
         let small = NSFont.systemFont(ofSize: (size * 0.8).rounded())
 
         let headParagraph = NSMutableParagraphStyle()
-        headParagraph.paragraphSpacingBefore = 26
-        headParagraph.paragraphSpacing = 3
+        // カードの内側の余白（上下 12）とカードの間（10）を、ここで空ける
+        headParagraph.paragraphSpacingBefore = 34
+        headParagraph.paragraphSpacing = 2
         let bodyParagraph = NSMutableParagraphStyle()
         bodyParagraph.lineSpacing = size * [.narrow: 0.2, .standard: 0.45, .wide: 0.75][style.lineSpacing, default: 0.45]
 
@@ -57,7 +68,8 @@ enum PostRenderer {
             let start = text.length
             var number = head
             number[.postNumber] = post.number
-            number[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .bold)
+            number[.font] = NSFont.systemFont(ofSize: (size * 0.87).rounded(), weight: .bold)
+            number[.foregroundColor] = NSColor.labelColor
             append("\(post.number)", number)
             append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　") + "\n", head)
             for segment in PostBody.parse(post.rawBody) {
@@ -78,7 +90,7 @@ enum PostRenderer {
     static func divider(style: PostStyle) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.paragraphSpacingBefore = 22
+        paragraph.paragraphSpacingBefore = 34
         return NSAttributedString(string: "ここから新着\n", attributes: [
             .font: NSFont.systemFont(ofSize: (style.fontSize * 0.75).rounded(), weight: .semibold),
             .foregroundColor: NSColor.controlAccentColor, .paragraphStyle: paragraph, .postDivider: true,

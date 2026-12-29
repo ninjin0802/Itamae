@@ -2,24 +2,38 @@ import AppKit
 import ItamaeCore
 import Observation
 
+private let cardPadding = NSSize(width: 16, height: 12)
+
+/// カードを文字の後ろに描くため、背景の描画に足す
+final class PostTextView: NSTextView {
+    var drawCards: (NSRect) -> Void = { _ in }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        drawCards(rect)
+    }
+}
+
 /// 「ここから新着」の左右に線を引く
 private final class DividerFragment: NSTextLayoutFragment {
     private var width: CGFloat { textLayoutManager?.textContainer?.size.width ?? 0 }
 
     override var renderingSurfaceBounds: CGRect {
-        super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width,
-                                                  height: layoutFragmentFrame.height))
+        super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX - cardPadding.width, y: 0,
+                                                  width: width + cardPadding.width * 2, height: layoutFragmentFrame.height))
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
         super.draw(at: point, in: context)
         guard let line = textLineFragments.first else { return }
         let text = line.typographicBounds
-        let left = point.x - layoutFragmentFrame.minX
+        // 線の端はカードの端にそろえる
+        let left = point.x - layoutFragmentFrame.minX - cardPadding.width
+        let right = left + width + cardPadding.width * 2
         let y = point.y + text.midY
         context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor)
         context.fill(CGRect(x: left, y: y, width: point.x + text.minX - 10 - left, height: 1))
-        context.fill(CGRect(x: point.x + text.maxX + 10, y: y, width: left + width - point.x - text.maxX - 10, height: 1))
+        context.fill(CGRect(x: point.x + text.maxX + 10, y: y, width: right - point.x - text.maxX - 10, height: 1))
     }
 }
 
@@ -41,7 +55,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private typealias Anchor = (number: Int, gap: CGFloat)
 
     private static let maxTextWidth: CGFloat = 640
-    private static let inset = NSSize(width: 28, height: 13)
+    private static let inset = NSSize(width: 28, height: 22)
+    /// レスへ移るときに、見出しの上に残す高さ。カードの上端が少し下に見える
+    private static let margin: CGFloat = 18
 
     private let model: AppModel
     private let preferences: Preferences
@@ -52,11 +68,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let titleLine = NSBox()
     private let threadTitle = NSTextField(wrappingLabelWithString: "")
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
-    let text = NSTextView(usingTextLayoutManager: true)
+    let text = PostTextView(usingTextLayoutManager: true)
     let scroll = NSScrollView()
     let composer: ComposeViewController
     private var scrollToBottom, scrollToComposer: NSLayoutConstraint!
-    private let highlight = NSBox()
     private(set) var popover: PostPopover?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
@@ -113,6 +128,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         background.boxType = .custom
         background.borderWidth = 0
         background.fillColor = .textBackgroundColor
+        scroll.backgroundColor = .postPage
         placeholder.textColor = .secondaryLabelColor
 
         let header = NSStackView(views: [noticeBar, separator])
@@ -161,7 +177,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.isEditable = false
         // 貼り付け先でも見たままの文字になるように、文字だけをコピーする
         text.isRichText = false
-        text.backgroundColor = .textBackgroundColor
+        text.backgroundColor = .postPage
+        text.drawCards = { [weak self] in self?.drawCards(in: $0) }
         text.textContainerInset = Self.inset
         text.textContainer?.lineFragmentPadding = 0
         text.textContainer?.widthTracksTextView = false
@@ -176,12 +193,6 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.addTrackingArea(NSTrackingArea(rect: .zero,
                                             options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                             owner: self))
-        highlight.boxType = .custom
-        highlight.borderWidth = 0
-        highlight.cornerRadius = 6
-        highlight.fillColor = .quaternarySystemFill
-        highlight.isHidden = true
-        text.addSubview(highlight, positioned: .below, relativeTo: nil)
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         clip.postsBoundsChangedNotifications = true
@@ -355,7 +366,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         // sizeToFit は内容が増えても高さが追いつかないことがある
         let height = layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2
         text.setFrameSize(NSSize(width: text.frame.width, height: max(height, clip.bounds.height)))
-        placeHighlight()
+        text.needsDisplay = true
     }
 
     func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation,
@@ -418,6 +429,49 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         if let anchor, let top = top(of: anchor.number) { scrollTo(top - anchor.gap) }
     }
 
+    // MARK: - カード
+
+    /// レス1つを囲むカード（本文の座標）
+    func cardRect(_ number: Int) -> NSRect? {
+        guard let range = ranges[number], let top = top(of: number), let bottom = lineBottom(NSMaxRange(range) - 1)
+        else { return nil }
+        return NSRect(x: Self.inset.width - cardPadding.width, y: top - cardPadding.height,
+                      width: (text.textContainer?.size.width ?? 0) + cardPadding.width * 2,
+                      height: bottom - top + cardPadding.height * 2)
+    }
+
+    /// `offset` の文字がある行の下端
+    private func lineBottom(_ offset: Int) -> CGFloat? {
+        guard let location = location(offset), let fragment = layout.textLayoutFragment(for: location) else { return nil }
+        let relative = offset - self.offset(fragment.rangeInElement.location)
+        // 末尾の段落には、文字のない行が後ろに付く
+        guard let line = fragment.textLineFragments.last(where: {
+            $0.characterRange.length > 0 && $0.characterRange.location <= relative
+        }) else { return nil }
+        return fragment.layoutFragmentFrame.minY + line.typographicBounds.maxY + text.textContainerOrigin.y
+    }
+
+    // 描く範囲にあるカードだけを描く。レスごとのビューは作らない
+    private func drawCards(in rect: NSRect) {
+        // カードは段落より少し下まで伸びるので、上に余裕を持って探し始める
+        guard !posts.isEmpty, let first = fragment(atY: rect.minY - 40) else { return }
+        let at = offset(first.rangeInElement.location)
+        guard let start = posts.firstIndex(where: { ranges[$0.number].map { NSMaxRange($0) > at } == true }) else { return }
+        // separatorColor は薄いので、コントラストを上げる設定では濃い色にする
+        let border: NSColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .secondaryLabelColor : .separatorColor
+        for post in posts[start...] {
+            guard let card = cardRect(post.number), card.minY < rect.maxY else { break }
+            let isSelected = post.number == selectedPost
+            let width: CGFloat = isSelected ? 2 : 1
+            let path = NSBezierPath(roundedRect: card.insetBy(dx: width / 2, dy: width / 2), xRadius: 10, yRadius: 10)
+            NSColor.postCard.setFill()
+            path.fill()
+            (isSelected ? .controlAccentColor : border).setStroke()
+            path.lineWidth = width
+            path.stroke()
+        }
+    }
+
     // MARK: - 既読
 
     @objc private func scrolled() {
@@ -460,8 +514,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func select(post: Int) {
         guard ranges[post] != nil, let top = top(of: post) else { return }
         selectedPost = post
-        placeHighlight()
-        if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { scrollTo(top - Self.inset.height) }
+        text.needsDisplay = true
+        if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { scrollTo(top - Self.margin) }
     }
 
     func jumpToFirstUnread() {
@@ -480,20 +534,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         guard let first else { return }
         // 選んだ後にスクロールして画面の外にあれば、戻してから出す
-        if let rect = rects(first).first, !clip.bounds.intersects(rect) { scrollTo(rect.minY - Self.inset.height) }
+        if let rect = rects(first).first, !clip.bounds.intersects(rect) { scrollTo(rect.minY - Self.margin) }
         showPopover(targets, at: first)
-    }
-
-    private func placeHighlight() {
-        guard let number = selectedPost, let range = ranges[number], let top = top(of: number),
-              let bottom = rects(NSRange(location: range.location, length: range.length - 1)).map(\.maxY).max()
-        else {
-            highlight.isHidden = true
-            return
-        }
-        highlight.frame = NSRect(x: Self.inset.width - 10, y: top - 6,
-                                 width: (text.textContainer?.size.width ?? 0) + 20, height: bottom - top + 12)
-        highlight.isHidden = false
     }
 
     /// 文字の範囲が画面で占める四角（本文の座標）
@@ -515,7 +557,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let attributes = text.textStorage!.attributes(at: charIndex, effectiveRange: nil)
         if let anchor = attributes[.postAnchor] as? ClosedRange<Int> {
-            if let top = top(of: anchor.lowerBound) { scrollTo(top - Self.inset.height) }
+            if let top = top(of: anchor.lowerBound) { scrollTo(top - Self.margin) }
         } else if let thread = attributes[.postThread] as? ThreadLink {
             Task.immediate { await model.open(thread) }
         } else if let url = attributes[.postLink] as? URL, ["http", "https"].contains(url.scheme?.lowercased()) {
