@@ -382,18 +382,22 @@ private func footprint() -> Int {
                 s.controller.cardRect(number).map { visible.minY...visible.maxY ~= $0.maxY - 102 } == true
             }
             try await s.wait {
-                let shown = Set(views(s).filter { $0.picture != nil }.map(\.key.post))
+                // 枠を並べ替えると遅いので、配置を進めて直接数える
+                display(s)
+                let shown = Set(s.controller.media.allViews.filter { $0.picture != nil && $0.window != nil }.map(\.key.post))
                 return expected.allSatisfy(shown.contains)
             }
             let all = s.controller.media.allViews
             most = max(most, all.filter { $0.picture != nil }.count)
             made = max(made, all.count)
             peak = max(peak, footprint())
-            y += s.height / 2
+            // 画面1枚分ずつ送れば、すき間なく全部が一度は見える
+            y += s.height
         }
         print("画像200枚: 同時に持つ画像は最大 \(most) 枚、枠は最大 \(made) 個、メモリは最大 \(peak / 1_048_576) MB（開いた直後 \(before / 1_048_576) MB）")
         #expect(Set(FakeMedia.urls).count == 200)
-        #expect(most <= 8 && peak < 300 * 1_048_576)
+        // ほかのテストと同じプロセスで測るので、増えた分で見る（200枚を持ち続けると 180 MB 増える）
+        #expect(most <= 8 && peak - before < 100 * 1_048_576)
         #expect(s.controller.media.allViews.filter { $0.picture != nil }.count <= 8)
     }
 

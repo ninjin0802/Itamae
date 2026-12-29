@@ -41,17 +41,22 @@ final class SettingsWindowController: NSWindowController {
         let accent: String?
         let compact: Bool
         let sort: ThreadSort
+        let media: Preferences.MediaDisplay
     }
 
     private static let appearances: [(Preferences.Appearance, String)] = [(.auto, "自動"), (.light, "ライト"), (.dark, "ダーク")]
     private static let spacings: [(Preferences.LineSpacing, String)] = [(.narrow, "狭い"), (.standard, "標準"), (.wide, "広い")]
+
+    private static let mediaDisplays: [(Preferences.MediaDisplay, String)] = [
+        (.all, "すべて自動"), (.known, "よく使われる場所だけ自動"), (.none, "自動で出さない"),
+    ]
 
     private let model: AppModel
     private let preferences: Preferences
     private let cookies: HTTPCookieStorage
     let tabs = NSTabViewController()
     let appearance = NSPopUpButton(), font = NSPopUpButton(), spacing = NSPopUpButton(), accent = NSPopUpButton()
-    let rows = NSPopUpButton(), sort = NSPopUpButton()
+    let rows = NSPopUpButton(), sort = NSPopUpButton(), media = NSPopUpButton()
     let size = NSStepper()
     let sizeLabel = NSTextField(labelWithString: "")
     let logSize = NSTextField(labelWithString: "")
@@ -69,12 +74,12 @@ final class SettingsWindowController: NSWindowController {
         makeControls()
 
         tabs.tabStyle = .toolbar
-        // レスのタブは、項目（画像の自動表示）ができてから足す
         addTab("表示", "textformat", [
             ("外観", appearance), ("本文のフォント", font), ("文字の大きさ", NSStackView(views: [sizeLabel, size])),
             ("行間", spacing), ("強調の色", accent),
         ])
         addTab("一覧", "list.bullet", [("スレ一覧の行の高さ", rows), ("スレの並び順", sort)])
+        addTab("レス", "text.bubble", [("画像の自動表示", media)])
         status.textColor = .secondaryLabelColor
         status.preferredMaxLayoutWidth = 260
         addTab("データ", "internaldrive", [
@@ -117,7 +122,7 @@ final class SettingsWindowController: NSWindowController {
 
     private static func state(of p: Preferences) -> State {
         State(appearance: p.appearance, fontName: p.fontName, fontSize: p.fontSize, spacing: p.lineSpacing,
-              accent: p.accent, compact: p.compactRows, sort: p.threadSort)
+              accent: p.accent, compact: p.compactRows, sort: p.threadSort, media: p.mediaDisplay)
     }
 
     private func makeControls() {
@@ -125,6 +130,8 @@ final class SettingsWindowController: NSWindowController {
         spacing.addItems(withTitles: Self.spacings.map(\.1))
         rows.addItems(withTitles: ["標準", "詰める"])
         sort.addItems(withTitles: MainWindowController.sorts.map(\.1))
+
+        media.addItems(withTitles: Self.mediaDisplays.map(\.1))
 
         accent.addItem(withTitle: "macOS の設定に合わせる")
         for entry in NSColor.accents {
@@ -150,7 +157,7 @@ final class SettingsWindowController: NSWindowController {
         size.valueWraps = false
         size.setAccessibilityLabel("文字の大きさ")
 
-        for control in [appearance, font, spacing, accent, rows, sort, size] as [NSControl] {
+        for control in [appearance, font, spacing, accent, rows, sort, size, media] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -195,6 +202,7 @@ final class SettingsWindowController: NSWindowController {
         accent.selectItem(at: state.accent.map { accent.indexOfItem(withRepresentedObject: $0) } ?? 0)
         rows.selectItem(at: state.compact ? 1 : 0)
         sort.selectItem(at: MainWindowController.sorts.firstIndex { $0.0 == state.sort } ?? 0)
+        media.selectItem(at: Self.mediaDisplays.firstIndex { $0.0 == state.media } ?? 1)
     }
 
     // 変えた項目だけを書く。ほかの項目まで書くと、初期値が保存されてしまう
@@ -209,6 +217,7 @@ final class SettingsWindowController: NSWindowController {
         case accent: preferences.accent = accent.selectedItem?.representedObject as? String
         case rows: preferences.compactRows = rows.indexOfSelectedItem == 1
         case sort: preferences.threadSort = MainWindowController.sorts[sort.indexOfSelectedItem].0
+        case media: preferences.mediaDisplay = Self.mediaDisplays[media.indexOfSelectedItem].0
         default: break
         }
     }

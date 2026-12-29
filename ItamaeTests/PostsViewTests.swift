@@ -115,7 +115,12 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
     }
 
     func wait(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        // `for … where` だと、成り立った後も残りの回数だけ条件を調べ続ける
+        var count = 0
+        while count < 500, !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+            count += 1
+        }
         #expect(condition())
     }
 }

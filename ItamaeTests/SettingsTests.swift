@@ -16,9 +16,9 @@ import Testing
 }
 
 @MainActor struct SettingsTests {
-    @Test func タブは表示と一覧とデータ() {
+    @Test func タブは表示と一覧とレスとデータ() {
         let s = Screen(); defer { s.clean() }
-        #expect(settings(s).tabs.tabViewItems.map(\.label) == ["表示", "一覧", "データ"])
+        #expect(settings(s).tabs.tabViewItems.map(\.label) == ["表示", "一覧", "レス", "データ"])
     }
 
     @Test func 変更は保存され開き直しても残る() throws {
@@ -29,6 +29,8 @@ import Testing
         choose(c.accent, "緑")
         choose(c.rows, "詰める")
         choose(c.sort, "レス数順")
+        #expect(c.media.titleOfSelectedItem == "よく使われる場所だけ自動")
+        choose(c.media, "自動で出さない")
         c.size.doubleValue = 18
         c.size.sendAction(c.size.action, to: c.size.target)
         c.font.selectItem(at: 1)
@@ -37,12 +39,14 @@ import Testing
         let saved = Preferences(defaults: UserDefaults(suiteName: s.suite)!)
         #expect(saved.appearance == .dark && saved.lineSpacing == .wide && saved.accent == "green")
         #expect(saved.compactRows && saved.threadSort == .count && saved.fontSize == 18)
+        #expect(saved.mediaDisplay == .none)
         let name = try #require(saved.fontName)
         #expect(NSFont(name: name, size: 15) != nil)
 
         let reopened = settings(s)
         #expect(reopened.appearance.titleOfSelectedItem == "ダーク")
         #expect(reopened.accent.titleOfSelectedItem == "緑")
+        #expect(reopened.media.titleOfSelectedItem == "自動で出さない")
         #expect(reopened.font.indexOfSelectedItem == 1)
         #expect(reopened.sizeLabel.stringValue == "18 pt")
     }
@@ -111,9 +115,12 @@ import Testing
         s.model.toggleFavorite(Board(name: "b", host: host, directory: "soft"))
         s.preferences.accent = "green"
         s.preferences.fontSize = 20
+        s.preferences.mediaDisplay = .all
         let c = settings(s)
+        #expect(c.media.titleOfSelectedItem == "すべて自動")
         c.reset.performClick(nil)
-        #expect(s.preferences.accent == nil && s.preferences.fontSize == 15)
+        #expect(s.preferences.accent == nil && s.preferences.fontSize == 15 && s.preferences.mediaDisplay == .known)
+        try await s.wait { c.media.titleOfSelectedItem == "よく使われる場所だけ自動" }
         try await s.wait { c.accent.indexOfSelectedItem == 0 && c.sizeLabel.stringValue == "15 pt" }
         #expect(s.model.favorites.count == 1 && s.model.logBytes() > 0)
     }
