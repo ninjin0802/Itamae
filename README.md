@@ -21,8 +21,6 @@ macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 5ch（旧 2ch）と BBSPINK を読み書きする、macOS 用の専用ブラウザです。BBSPINK には成人向けの板があります。表示は日本語だけです。
 
-BBSPINK の正式な名前は「PINKちゃんねる」です（[PINKちゃんねる http://www.bbspink.com/](http://www.bbspink.com/)）。いたまえは、PINKちゃんねるの公式アプリでもありません。
-
 ## ダウンロード
 
 **準備中です。** まだ配布していません。
