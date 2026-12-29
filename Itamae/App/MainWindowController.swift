@@ -375,6 +375,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     @objc func refresh(_ sender: Any?) {
         let responder = window?.firstResponder
         let inList = responder === sidebar.outline || responder === threadList.table
+        // 追いかけていなければ、下に並べた分をツリーの中へ戻してから取る
+        if !inList, !posts.isFollowing { posts.untail() }
         Task.immediate { await model.refresh(list: inList) }
     }
 
@@ -408,8 +410,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     @objc func toggleAutoScroll(_ sender: Any?) {
         if posts.isFollowing {
             posts.stopFollowing()
-        } else if posts.canFollow {
-            preferences.showsTree = false
+            posts.untail()
+        } else {
             posts.follow()
         }
         updateToggles()

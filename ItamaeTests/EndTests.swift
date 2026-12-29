@@ -65,8 +65,10 @@ extension CardDrawTests {
         try await expectEnd(s, last, "ホイールだけ")
     }
 
-    @Test(arguments: [false, true]) func 末尾にいて追記が続いても毎回最後のレスが見える(reducesMotion: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func 末尾にいて追記が続いても毎回最後のレスが見える(reducesMotion: Bool, tree: Bool) async throws {
         let s = shown(); defer { s.window.orderOut(nil); s.clean() }
+        s.preferences.showsTree = tree
         s.controller.reducesMotion = { reducesMotion }
         await s.transport.set(datURL(viewA), thread(200))
         try await s.open(viewA, count: 200)

@@ -93,17 +93,19 @@ final class PostTextView: NSTextView {
         }
     }
 
-    /// `range` の文字。画像と動画の枠は除く
+    /// `range` の文字。画像と動画の枠と、添えた元のレスの行は除く
     func characters(in range: NSRange) -> String {
         guard let storage = textStorage else { return "" }
         var found = ""
-        storage.enumerateAttribute(.postMedia, in: range) { media, part, _ in
-            if media == nil { found += (storage.string as NSString).substring(with: part) }
+        storage.enumerateAttributes(in: range) { attributes, part, _ in
+            if attributes[.postMedia] == nil, attributes[.postSource] == nil {
+                found += (storage.string as NSString).substring(with: part)
+            }
         }
         return found
     }
 
-    // 画像と動画の枠は、コピーした文字に入れない
+    // 画像と動画の枠と、添えた元のレスの行は、コピーした文字に入れない
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         // ⌘C は古い名前の型で呼ぶ
         guard type == .string || type.rawValue == "NSStringPboardType"
@@ -242,8 +244,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     var onFollowChange: () -> Void = {}
     /// ツリーで文字を選んでいる間に届き、組み直しを待っている内容
     private var held: State?
-    /// 番号順に組み直した後で末尾へ移る
-    private var jumpsToEnd = false
+    /// ツリーで追いかけ始めた後の番号。ここから後のレスは、ツリーの下に番号順で並べる
+    private var tailFrom: Int?
+    private var hasTailLine = false
     let media = MediaContext()
     private(set) var viewer: MediaViewer?
     private var mediaUpdate: Task<Void, Never>?
@@ -553,8 +556,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     /// 引用する文字。`selection` がレスの本文にかかっていればその部分、なければ本文の全部
     private func quotation(of number: Int, selection: [NSRange]) -> String {
         guard let range = ranges[number] else { return "" }
-        // 範囲の1行目は見出し
-        let head = (text.string as NSString).range(of: "\n", range: range)
+        // 見出しより後が本文
+        let start = headLocation(range)
+        let head = (text.string as NSString).range(of: "\n", range: NSRange(location: start, length: NSMaxRange(range) - start))
         let body = NSRange(location: NSMaxRange(head), length: NSMaxRange(range) - NSMaxRange(head))
         func characters(_ range: NSRange) -> String {
             text.characters(in: range).replacingOccurrences(of: "\u{FFFC}", with: "")
@@ -680,7 +684,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             readTask?.cancel()
             closePopover()
             held = nil
-            jumpsToEnd = false
+            tailFrom = nil
             closeViewer()
             media.reset()
             find.close()
@@ -707,15 +711,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         }
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
-        // 切り替えたときだけ外す。古い内容が届いても、ツリー中に押した分は残す
-        if state.showsTree, !isTree { stopFollowing() }
+        // 番号順とツリーを切り替えたら外し、下に並べた分も組み直しで戻す
+        if state.showsTree != isTree {
+            stopFollowing()
+            tailFrom = nil
+        }
         guard !state.posts.isEmpty, state.posts != posts || state.style != style || state.showsTree != isTree
                 || state.mine != mine || state.mediaDisplay != media.display
                 || state.ngEntries != ngEntries || state.hidesNG != hidesNG
         else { return }
 
         // ツリーは全体を組み直すので、選んでいる間に自動で届いた分は後にする
-        if state.isAutoUpdate, isTree, state.showsTree, state.style == style, state.posts.count > posts.count,
+        if state.isAutoUpdate, isTree, tailFrom == nil, state.showsTree, state.style == style, state.posts.count > posts.count,
            state.ngEntries == ngEntries, state.hidesNG == hidesNG,
            text.selectedRange().length > 0 {
             held = state
@@ -725,8 +732,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         // 範囲を変えたら枠を作り直し、前の失敗や「押して表示」を持ち越さない
         if state.mediaDisplay != media.display { media.reset() }
         let isFirst = posts.isEmpty
-        // ツリーは途中に入るので、末尾に足すだけでは済まない
-        let isAppend = !isFirst && !isTree && !state.showsTree && state.style == style && state.mediaDisplay == media.display
+        // ツリーは途中に入るので、下に並べているときだけ末尾に足すだけで済む
+        let isSameOrder = state.showsTree == isTree && (!isTree || tailFrom != nil)
+        let isAppend = !isFirst && isSameOrder && state.style == style && state.mediaDisplay == media.display
             && state.posts.starts(with: posts)
             && state.mine.symmetricDifference(mine).allSatisfy { $0 > posts.count }
             && state.ngEntries == ngEntries && state.hidesNG == hidesNG
@@ -735,7 +743,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         var anchor = isFirst ? nil : topPost()
         let added = state.posts.count != posts.count
         // ポップアップは下で閉じるので、その前に調べる
-        let follows = isFollowing && !isFirst && !isTree && !state.showsTree
+        let follows = isFollowing && !isFirst && isSameOrder
             && state.posts.count > posts.count && !isBusy
         closePopover()
         style = state.style
@@ -761,14 +769,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         if isAppend {
             removeDivider()
             let start = text.textStorage!.length
-            let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style, mine: mine,
-                                               media: media, ng: folded, hidesNG: hidesNG, width: textWidth, art: art)
+            let added = Array(state.posts[posts.count...])
+            let rendered = PostRenderer.render(added, style: state.style, newFrom: isTree ? firstNew : nil, mine: mine,
+                                               media: media, ng: folded, hidesNG: hidesNG, width: textWidth, art: art,
+                                               sources: isTree ? sources(of: added, in: state.posts) : [:])
             hasArt = hasArt || rendered.hasArt
             replace(NSRange(location: start, length: 0), with: rendered.text)
             ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
             order += state.posts[posts.count...].map(\.number).filter { ranges[$0] != nil }
             posts = state.posts
-            insertDivider(before: firstNew)
+            if isTree { insertTailLine() } else { insertDivider(before: firstNew) }
         } else {
             posts = state.posts
             rebuild()
@@ -790,10 +800,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             openedAt = nil
         } else {
             restore(anchor)
-            if jumpsToEnd { move { [self] in endTop() } } else if follows { scrollToEnd() }
+            if follows { scrollToEnd() }
         }
         resume = nil
-        jumpsToEnd = false
         find.refresh()
         scheduleRead()
     }
@@ -816,12 +825,29 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         isFollowing = true
         // 開いた直後の読み込みで、新着の境目へ戻さない
         openedAt = nil
+        if isTree, tailFrom == nil { tailFrom = posts.last.map { $0.number + 1 } }
         jumpToEnd()
+    }
+
+    /// 下に並べたレスを、ツリーの中の位置へ戻す
+    func untail() {
+        guard tailFrom != nil else { return }
+        tailFrom = nil
+        redraw()
+    }
+
+    /// 画面の先頭のレスを動かさずに組み直す
+    private func redraw() {
+        closePopover()
+        let anchor = topPost()
+        rebuild()
+        finishLayout()
+        restore(anchor)
+        find.refresh()
     }
 
     func stopFollowing() {
         guard isFollowing else { return }
-        jumpsToEnd = false
         if isAnimating {
             isAnimating = false
             stopAnimation(scroll)
@@ -846,8 +872,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     }
 
     func jumpToEnd() {
-        // ツリーを出している間は、番号順の組み直し（`show`）の後で移る
-        if isTree, !posts.isEmpty { jumpsToEnd = true } else { move { [self] in endTop() } }
+        move { [self] in endTop() }
     }
 
     func jumpToStart() {
@@ -902,15 +927,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         if isTree {
             // 返信先を調べる解析と本文の組み立てで、同じ結果を使う
             let bodies = Dictionary(uniqueKeysWithValues: posts.map { ($0.number, PostBody.parse($0.rawBody)) })
-            let rows = ReplyTree.arrange(posts) { bodies[$0.number]! }
+            let end = tailFrom ?? .max
+            let rows = ReplyTree.arrange(posts.filter { $0.number < end }) { bodies[$0.number]! }
+            let tail = posts.filter { $0.number >= end }
+            let shown = rows.map(\.post) + tail
             let width = text.textContainer?.size.width ?? 0
             for row in rows where row.depth > 0 {
                 indents[row.post.number] = PostRenderer.indent(depth: row.depth, width: width)
             }
-            order = rows.map(\.post.number)
-            rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew,
+            order = shown.map(\.number)
+            rendered = PostRenderer.render(shown, style: style, indents: indents, newFrom: firstNew,
                                            mine: mine, media: media, ng: folded, hidesNG: hidesNG,
-                                           width: width, art: art) {
+                                           width: width, art: art, sources: sources(of: tail, in: posts)) {
                 bodies[$0.number]!
             }
         } else {
@@ -923,7 +951,27 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         ranges = rendered.ranges
         hasArt = rendered.hasArt
         divider = nil
-        if !isTree { insertDivider(before: firstNew) }
+        hasTailLine = false
+        if isTree { insertTailLine() } else { insertDivider(before: firstNew) }
+    }
+
+    /// 下に並べた返信に添える、元のレスの1行
+    private func sources(of tail: [Post], in all: [Post]) -> [Int: String] {
+        let folded = folded
+        var found: [Int: String] = [:]
+        for post in tail {
+            let anchors = PostBody.parse(post.rawBody).lazy.compactMap { segment -> Int? in
+                guard case .anchor(let range, _) = segment, range.count == 1 else { return nil }
+                return range.lowerBound
+            }
+            guard let number = anchors.first, number < post.number, folded[number] == nil,
+                  let source = all.first(where: { $0.number == number }),
+                  let line = PostBody.plainText(source.rawBody).split(whereSeparator: \.isNewline)
+                      .lazy.map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty })
+            else { continue }
+            found[post.number] = "↳ >>\(number) \(line)"
+        }
+        return found
     }
 
     private func replace(_ range: NSRange, with string: NSAttributedString) {
@@ -935,14 +983,22 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     }
 
     private func insertDivider(before number: Int?) {
-        // 境目のレスが隠れていれば、次に出ているレスの前に引く
-        guard let first = number, let number = order.first(where: { $0 >= first }), let at = ranges[number]?.location,
-              let style
-        else { return }
-        let line = PostRenderer.divider(style: style)
+        divider = number.flatMap { insertLine("ここから新着", before: $0) }
+    }
+
+    private func insertTailLine() {
+        guard !hasTailLine, let tailFrom else { return }
+        hasTailLine = insertLine("ここから新着順", before: tailFrom) != nil
+    }
+
+    /// 境目のレスが隠れていれば、次に出ているレスの前に引く。引けたら、その番号を返す
+    private func insertLine(_ label: String, before first: Int) -> Int? {
+        guard let number = order.first(where: { $0 >= first }), let at = ranges[number]?.location, let style
+        else { return nil }
+        let line = PostRenderer.divider(style: style, label: label)
         replace(NSRange(location: at, length: 0), with: line)
         shift(from: number, by: line.length)
-        divider = number
+        return number
     }
 
     private func removeDivider() {
@@ -1031,6 +1087,19 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         ranges[number].flatMap { lineTop($0.location) }
     }
 
+    /// 見出しの行の位置。元のレスを添えていれば、その次の行
+    private func headLocation(_ range: NSRange) -> Int {
+        var source = NSRange()
+        guard text.textStorage!.attribute(.postSource, at: range.location, longestEffectiveRange: &source, in: range) != nil
+        else { return range.location }
+        return NSMaxRange(source)
+    }
+
+    // 読んでいる位置は見出しで測る。添えた行は組み直しで消えることがある
+    private func headTop(_ number: Int) -> CGFloat? {
+        ranges[number].flatMap { lineTop(headLocation($0)) }
+    }
+
     private func dividerTop() -> CGFloat? {
         guard let number = divider, let at = ranges[number]?.location, let style,
               let top = lineTop(at - PostRenderer.divider(style: style).length)
@@ -1088,13 +1157,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         let gap = shown - y
         // 画面の上へ続くレスは見出しの配置が捨てられていることがあるので、配置し直して画面の行からの距離で測る
         layout.ensureLayout(for: whole)
-        guard let top = top(of: number), let now = lineTop(at) else { return nil }
+        guard let top = headTop(number), let now = lineTop(at) else { return nil }
         return (number, gap + top - now)
     }
 
     private func restore(_ anchor: Anchor?) {
         guard let anchor, ranges[anchor.number] != nil else { return }
-        move { [self] in top(of: anchor.number).map { $0 - anchor.gap } }
+        move { [self] in headTop(anchor.number).map { $0 - anchor.gap } }
     }
 
     // MARK: - カード
@@ -1438,12 +1507,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     @objc private func toggleArt(_ item: NSMenuItem) {
         guard let number = item.representedObject as? Int else { return }
         art[number] = item.state != .on
-        closePopover()
-        let anchor = topPost()
-        rebuild()
-        finishLayout()
-        restore(anchor)
-        find.refresh()
+        redraw()
     }
 
     // MARK: - リンクとポップアップ
@@ -1557,7 +1621,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         guard hidesNG else { return (anchor.number, anchor.gap < 0 ? Self.margin : anchor.gap) }
         guard let index = order.firstIndex(of: anchor.number),
               let next = (Array(order[index...]) + order[..<index].reversed()).first(where: { folded[$0] == nil }),
-              let top = top(of: next)
+              let top = headTop(next)
         else { return anchor }
         return (next, top - clip.bounds.minY)
     }
@@ -1581,13 +1645,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     }
 
     private func reveal(_ number: Int) {
-        let anchor = topPost()
-        closePopover()
         revealed.insert(number)
-        rebuild()
-        finishLayout()
-        restore(anchor)
-        find.refresh()
+        redraw()
         scheduleRead()
     }
 
@@ -1623,8 +1682,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
               let number = order.first(where: { NSLocationInRange(range.location, ranges[$0]!) }),
               folded[number] == nil, let post = ranges[number],
               NSMaxRange(range) <= NSMaxRange(post),
-              // 1行目は見出し
-              range.location >= NSMaxRange(string.lineRange(for: NSRange(location: post.location, length: 0)))
+              // 見出しより後が本文
+              range.location >= NSMaxRange(string.lineRange(for: NSRange(location: headLocation(post), length: 0)))
         else { return nil }
         return string.substring(with: range).replacing("\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1647,7 +1706,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         let result = NSAccessibilityCustomRotor.ItemResult(targetElement: text)
         result.targetRange = next
         result.customLabel = (text.string as NSString).substring(with: (text.string as NSString)
-            .paragraphRange(for: NSRange(location: next.location, length: 0)))
+            .paragraphRange(for: NSRange(location: headLocation(next), length: 0)))
             .trimmingCharacters(in: .newlines)
         return result
     }

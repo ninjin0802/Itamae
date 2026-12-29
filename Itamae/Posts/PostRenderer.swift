@@ -10,6 +10,8 @@ extension NSAttributedString.Key {
     static let postThread = NSAttributedString.Key("itamaeThread")
     /// NG で畳んだレスの `表示`
     static let postReveal = NSAttributedString.Key("itamaeReveal")
+    /// 返信の見出しの上に添える、元のレスの行
+    static let postSource = NSAttributedString.Key("itamaeSource")
 }
 
 extension NSColor {
@@ -49,7 +51,7 @@ enum PostRenderer {
     @MainActor static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
                        mine: Set<Int> = [], media: MediaContext? = nil,
                        ng: [Int: NGEntry.Kind] = [:], hidesNG: Bool = false, canReveal: Bool = true,
-                       width: CGFloat = 0, art: [Int: Bool] = [:],
+                       width: CGFloat = 0, art: [Int: Bool] = [:], sources: [Int: String] = [:],
                        body parse: (Post) -> [PostSegment] = { PostBody.parse($0.rawBody) }) -> RenderedThread {
         let size = style.fontSize
         let font = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
@@ -123,7 +125,20 @@ enum PostRenderer {
             if reason != nil, hidesNG { continue }
             let start = text.length
             let indent = indents[post.number] ?? 0
-            let head = indented(head, indent), plain = indented(plain, indent)
+            var head = indented(head, indent)
+            let plain = indented(plain, indent)
+            if reason == nil, let source = sources[post.number],
+               let paragraph = (head[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                paragraph.lineBreakMode = .byTruncatingTail
+                var line = head
+                line[.paragraphStyle] = paragraph.copy()
+                line[.postSource] = true
+                append("\(source)\n", line)
+                // カードの上の余白は、添えた行が持つ
+                paragraph.paragraphSpacingBefore = 0
+                paragraph.lineBreakMode = .byWordWrapping
+                head[.paragraphStyle] = paragraph
+            }
             var number = head
             number[.postNumber] = post.number
             number[.font] = NSFont.systemFont(ofSize: (size * 0.87).rounded(), weight: .bold)
@@ -218,11 +233,11 @@ enum PostRenderer {
     }
 
     /// 新着の境目の行。左右の線はレイアウト側で描く
-    static func divider(style: PostStyle) -> NSAttributedString {
+    static func divider(style: PostStyle, label: String = "ここから新着") -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.paragraphSpacingBefore = 34
-        return NSAttributedString(string: "ここから新着\n", attributes: [
+        return NSAttributedString(string: "\(label)\n", attributes: [
             .font: NSFont.systemFont(ofSize: (style.fontSize * 0.75).rounded(), weight: .semibold),
             .foregroundColor: style.accentColor, .paragraphStyle: paragraph, .postDivider: true,
         ])
