@@ -663,8 +663,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let at = offset(fragment.rangeInElement.location)
         // 境目の線が先頭なら、次のレスを基準にする
         let index = firstIndex { NSMaxRange($0) <= at }
-        guard index < order.count, case let number = order[index], let top = top(of: number) else { return nil }
-        return (number, top - clip.bounds.minY)
+        guard index < order.count, case let number = order[index], let range = ranges[number], let shown = lineTop(at),
+              let start = location(min(at, range.location)), let end = location(NSMaxRange(range)),
+              let whole = NSTextRange(location: start, end: end) else { return nil }
+        let gap = shown - clip.bounds.minY
+        // 画面の上へ続くレスは見出しの配置が捨てられていることがあるので、配置し直して画面の行からの距離で測る
+        layout.ensureLayout(for: whole)
+        guard let top = top(of: number), let now = lineTop(at) else { return nil }
+        return (number, gap + top - now)
     }
 
     private func restore(_ anchor: Anchor?) {

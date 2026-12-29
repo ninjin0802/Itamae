@@ -169,3 +169,31 @@ private func treeBody(_ number: Int) -> String {
         #expect(abs(s.gap(8) - 5) < 1, "\(s.gap(8)) \(s.y) \(s.controller.text.frame.height)")
     }
 }
+
+extension CardDrawTests {
+    // 画面の上へ続くレスは見出しの配置が捨てられるので、実際に描画が回るウインドウで確かめる
+    @Test func 画面の上へ続くレスを読んでいて切り替えても位置を保つ() async throws {
+        let s = shown(); defer { s.window.orderOut(nil); s.clean() }
+        let long = String(repeating: "長い本文を折り返させて、画面より高いレスにします。", count: 30)
+        await s.transport.set(datURL(viewA), dat(1002) { n in
+            n == 26 ? long : n > 30 && n % 5 == 0 ? "&gt;&gt;\(n * 13 % (n - 1) + 1) 返信" : "本文\(n)"
+        })
+        await s.transport.set(datURL(viewB), dat(2))
+        try await s.open(viewA, count: 1002)
+        s.model.markRead(upTo: 26)
+        try await s.open(viewB, count: 2)
+        try await s.open(viewA, count: 1002)
+        try await settle(s)
+        func bottom() -> CGFloat {
+            s.controller.cards.first { $0.number == 26 }.map { $0.rect.maxY - s.y } ?? .infinity
+        }
+        let opened = bottom()
+        #expect(opened > 0 && opened < s.height / 2, "\(opened)")
+        for showsTree in [true, false] {
+            s.preferences.showsTree = showsTree
+            try await s.wait { s.string.contains("ここから新着") != showsTree }
+            try await settle(s)
+            #expect(abs(bottom() - opened) < 1, "ツリー \(showsTree): \(bottom()) != \(opened)")
+        }
+    }
+}
