@@ -10,6 +10,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         static let progress = NSToolbarItem.Identifier("progress")
         static let compose = NSToolbarItem.Identifier("compose")
         static let mode = NSToolbarItem.Identifier("mode")
+        static let newThread = NSToolbarItem.Identifier("newThread")
     }
 
     private static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
@@ -20,6 +21,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     let sidebar: SidebarViewController
     let threadList: ThreadListViewController
     let posts: PostsViewController
+    private(set) var newThread: NewThreadSheet?
+    var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
     private let mode = NSToolbarItemGroup(itemIdentifier: Item.mode, titles: ["番号順", "ツリー"], selectionMode: .selectOne,
                                           labels: ["番号順", "ツリー"], target: nil, action: nil)
@@ -102,7 +105,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.mode, Item.compose]
+        [.sidebarTrackingSeparator, Item.sort, Item.newThread, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.mode, Item.compose]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -124,6 +127,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
                 entry.tag = index
             }
             item.menu = menu
+            return item
+        case Item.newThread:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "スレを立てる"
+            item.toolTip = "スレを立てる（⇧⌘N）"
+            item.image = NSImage(systemSymbolName: "plus.bubble", accessibilityDescription: "スレを立てる")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(openNewThread(_:))
             return item
         case Item.search:
             let item = NSSearchToolbarItem(itemIdentifier: identifier)
@@ -180,6 +192,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         posts.openCompose()
     }
 
+    private var canOpenNewThread: Bool {
+        if case .board = model.selection { window?.attachedSheet == nil } else { false }
+    }
+
+    @objc func openNewThread(_ sender: Any?) {
+        guard case .board(let board) = model.selection, newThread == nil, let window else { return }
+        let sheet = NewThreadSheet(model: model, board: board)
+        sheet.onClose = { [weak self] in self?.newThread = nil }
+        newThread = sheet
+        presentSheet(window, sheet)
+    }
+
     @objc private func toggleCompose(_ sender: Any?) {
         if posts.isComposeOpen { posts.closeCompose() } else { posts.openCompose() }
     }
@@ -189,11 +213,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        item.itemIdentifier != Item.compose || model.thread != nil
+        if item.itemIdentifier == Item.newThread { return canOpenNewThread }
+        return item.itemIdentifier != Item.compose || model.thread != nil
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
+        if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }
         if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }
         if item.action == #selector(submitPost(_:)) {
             return posts.isComposeOpen && window?.attachedSheet == nil && posts.composer.canSend

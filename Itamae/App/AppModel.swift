@@ -38,6 +38,16 @@ enum PostingState: Equatable {
         let id = UUID()
         let after: Int
         let message: String
+        /// スレ立ては >>1 だけを調べる
+        var firstOnly = false
+    }
+
+    /// 立てようとしたスレ。`before` は送る前の一覧、`at` は送った時刻
+    private struct Creation {
+        let draft: ThreadDraft
+        let board: Board
+        let before: Set<ThreadID>
+        var at: Date
     }
 
     private enum Request: Hashable, Sendable {
@@ -56,6 +66,9 @@ enum PostingState: Equatable {
     private var postings: [ThreadID: PostingState] = [:]
     @ObservationIgnored private var sent: [ThreadID: Sent] = [:]
     @ObservationIgnored private var searching: [ThreadID: Search] = [:]
+    /// スレ立ての状況。キーは板の名前
+    private var creations: [String: PostingState] = [:]
+    @ObservationIgnored private var created: [String: Creation] = [:]
     @ObservationIgnored var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     private var state = AppState()
@@ -295,7 +308,7 @@ enum PostingState: Equatable {
         case .confirm(let message, let form): postings[id] = .confirm(message: message, form: form)
         case .failure(let message): postings[id] = .failed(message)
         case .unknown: postings[id] = .unknown
-        case .success(let number):
+        case .success(let number, _):
             postings[id] = nil
             if let number, let sent = sent[id], number > sent.after {
                 searching[id] = nil
@@ -315,6 +328,108 @@ enum PostingState: Equatable {
         }
     }
 
+    // MARK: - スレ立て
+
+    func threadDraft(for board: Board) -> ThreadDraft {
+        state.threadDrafts[board.directory] ?? ThreadDraft(subject: "", name: "", mail: "", message: "")
+    }
+
+    func setThreadDraft(_ draft: ThreadDraft, for board: Board) {
+        let value = draft == ThreadDraft(subject: "", name: "", mail: "", message: "") ? nil : draft
+        guard state.threadDrafts[board.directory] != value else { return }
+        state.threadDrafts[board.directory] = value
+        changed()
+    }
+
+    func creation(for board: Board) -> PostingState { creations[board.directory] ?? .idle }
+
+    func createThread(on board: Board) async {
+        let key = board.directory
+        switch creation(for: board) {
+        case .sending, .confirm: return
+        case .idle, .failed, .unknown: break
+        }
+        let draft = threadDraft(for: board)
+        guard ![draft.subject, draft.message].contains(where: { $0.allSatisfy(\.isWhitespace) }) else { return }
+        flush()
+        let target = Board(name: board.name, host: menuBoard(key)?.host ?? board.host, directory: key)
+        created[key] = Creation(draft: draft, board: target, before: Set(cachedThreads(key).map(\.id)), at: now())
+        creations[key] = .sending
+        do {
+            await finishCreation(try await poster.create(draft, board: target), key)
+        } catch {
+            creations[key] = .failed(Self.message("スレを立てられませんでした", error))
+        }
+    }
+
+    func confirmThread(on board: Board) async {
+        let key = board.directory
+        guard case .confirm(_, let form) = creation(for: board), let target = created[key]?.board else { return }
+        creations[key] = .sending
+        // 確認を読んでいる間に立った同じ題名のスレは、自分のものではない
+        created[key]?.at = now()
+        await finishCreation(await poster.confirmCreation(form, board: target), key)
+    }
+
+    func cancelThread(on board: Board) {
+        guard case .confirm = creation(for: board) else { return }
+        creations[board.directory] = nil
+    }
+
+    private func finishCreation(_ outcome: PostOutcome, _ key: String) async {
+        switch outcome {
+        case .confirm(let message, let form): creations[key] = .confirm(message: message, form: form)
+        case .failure(let message): creations[key] = .failed(message)
+        case .unknown: creations[key] = .unknown
+        case .success(_, let place):
+            creations[key] = nil
+            guard let creation = created[key] else { return }
+            let board = creation.board
+            var draft = threadDraft(for: board)
+            // 送っている間に書き換えた下書きは消さない
+            if draft.subject == creation.draft.subject, draft.message == creation.draft.message {
+                draft.subject = ""
+                draft.message = ""
+                setThreadDraft(draft, for: board)
+            }
+            flush()
+            var id = place
+            if id == nil { id = await findCreated(creation) }
+            if let id {
+                sent[id] = Sent(draft: Draft(name: creation.draft.name, mail: creation.draft.mail,
+                                             message: creation.draft.message),
+                                after: 0, host: board.host, title: creation.draft.subject)
+                searching[id] = Search(after: 0, message: creation.draft.message, firstOnly: true)
+            }
+            // 送った後に別の板へ移っていたら、勝手に画面を変えない
+            let isSelected = if case .board(let current) = selection { current.directory == key } else { false }
+            if let id, isSelected {
+                await open(id, host: board.host)
+            } else {
+                notice = (isSelected ? "" : "\(board.name)に") + "スレを立てました。一覧から開いてください"
+            }
+        }
+    }
+
+    /// 一覧を1回だけ更新して、立てたスレを探す。1つに決まらなければ nil
+    private func findCreated(_ creation: Creation) async -> ThreadID? {
+        let board = creation.board
+        let wait = await gate.waitTime(for: .list(board.directory), now: now())
+        if wait > 0 { await sleep(.seconds(wait + 0.1)) }
+        await loadList(board, manual: false)
+        // shortcut: 時計のずれは 30 秒まで。それより進んでいる Mac では見つからず、一覧から開いてもらう
+        let earliest = creation.at.addingTimeInterval(-30)
+        let found = cachedThreads(board.directory).filter {
+            !creation.before.contains($0.id) && $0.id.createdAt >= earliest
+                && PostBody.isSameTitle(creation.draft.subject, $0.title)
+        }
+        return found.count == 1 ? found[0].id : nil
+    }
+
+    private func cachedThreads(_ directory: String) -> [ThreadSummary] {
+        cache("\(directory)/subject.txt").map { SubjectParser.parse($0, board: directory) } ?? []
+    }
+
     private func lastNumber(_ thread: OpenThread) -> Int {
         max(thread.posts.count, state.threads[thread.id.storageKey]?.count ?? 0)
     }
@@ -323,7 +438,10 @@ enum PostingState: Equatable {
     private func find(_ started: Search?, in posts: [Post], of id: ThreadID) {
         guard let started, started == searching[id] else { return }
         searching[id] = nil
-        let found = posts.filter { $0.number > started.after && PostBody.isSameText(started.message, $0.rawBody) }
+        let found = posts.filter {
+            $0.number > started.after && (!started.firstOnly || $0.number == 1)
+                && PostBody.isSameText(started.message, $0.rawBody)
+        }
         if found.count == 1 {
             markPosted(found[0].number, id)
             flush()

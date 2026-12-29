@@ -54,6 +54,7 @@ import ItamaeCore
         ])
         add("ファイル", [
             item("書き込む", #selector(MainWindowController.openCompose(_:)), "n"),
+            item("新しいスレを立てる…", #selector(MainWindowController.openNewThread(_:)), "N"),
             item("送信", #selector(MainWindowController.submitPost(_:)), "\r"),
             .separator(),
             item("お気に入りに追加", #selector(MainWindowController.toggleFavorite(_:)), "d"),

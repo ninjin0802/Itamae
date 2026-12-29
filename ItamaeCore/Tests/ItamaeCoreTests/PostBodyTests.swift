@@ -97,3 +97,8 @@ func URLの後ろの記号は含めない(tail: String) {
     #expect(!PostBody.isSameText("本文", " 本文です "))
     #expect(!PostBody.isSameText("本文です", " 本文 "))
 }
+
+@Test func 題名は空白を除いて届く字で比べる() {
+    #expect(PostBody.isSameTitle("新 しい〜😀<b>\n", "新しい\(HTMLText.unescape(CP932.decode(CP932.encode("〜"))))😀<b>"))
+    #expect(!PostBody.isSameTitle("題", "題2"))
+}

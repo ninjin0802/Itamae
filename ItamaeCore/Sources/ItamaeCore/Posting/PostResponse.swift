@@ -1,8 +1,8 @@
 import Foundation
 
 public enum PostOutcome: Hashable, Sendable {
-    /// `number` は自分のレスの番号。分からなければ nil
-    case success(number: Int?)
+    /// `number` は自分のレスの番号、`place` は立てたスレ。分からなければ nil
+    case success(number: Int?, place: ThreadID? = nil)
     case confirm(message: String, form: PostForm)
     case failure(message: String)
     /// 書き込めたか分からない
@@ -12,7 +12,7 @@ public enum PostOutcome: Hashable, Sendable {
 public enum PostResponse {
     static let failed = "書き込めませんでした"
 
-    public static func parse(_ data: Data, status: Int, pageURL: URL, resnum: String? = nil) -> PostOutcome {
+    public static func parse(_ data: Data, status: Int, pageURL: URL, resnum: String? = nil, place: ThreadID? = nil) -> PostOutcome {
         if status >= 500 || (300..<400).contains(status) { return .unknown }
         let html = CP932.decode(data)
 
@@ -42,7 +42,7 @@ public enum PostResponse {
         if (400..<500).contains(status) { return .failure(message: message) }
         // 目印がない、または食い違うときは成功にしない
         switch marks.count == 1 ? marks.first : nil {
-        case "true": return .success(number: resnum.flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil })
+        case "true": return .success(number: resnum.flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }, place: place)
         case "cookie":
             guard let form = PostForm.parse(data, pageURL: pageURL) else { return .failure(message: message) }
             return .confirm(message: message, form: form)

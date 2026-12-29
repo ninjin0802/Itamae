@@ -155,3 +155,127 @@ private func expectHeaders(_ request: URLRequest) {
     let transport = FakeTransport([threadPage(), reply])
     #expect(try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) == .success(number: 42))
 }
+
+// MARK: - スレ立て
+
+private let board = Board(name: "板", host: "egg.5ch.io", directory: "soft")
+private let pink = Board(name: "桃", host: "mercury.bbspink.com", directory: "pinkcafe")
+private let newThread = ThreadDraft(subject: "題\r\n名😀", name: "名\n前", mail: "sa\rge", message: "1\n2")
+
+private func createForm(_ bbs: String = "soft") -> String {
+    """
+    <form method="POST" accept-charset="Shift_JIS" action="/test/bbs.cgi"><input class="formelem" name="subject" required="">
+    <input name="FROM"><input name="mail"><textarea name="MESSAGE"></textarea><input type="checkbox" name="autonext" value="1">
+    <input type="hidden" name="site" value="top_software"><input type="hidden" name="bbs" value="\(bbs)">
+    <input type="hidden" name="time" value="1798490309"><input type="hidden" name="cert" value="c">
+    <input type="submit" name="submit" value="新規スレッド作成"></form>
+    """
+}
+
+// 既存のスレへの返信のフォーム。題名の欄があっても key があれば使わない
+private let replyForm = """
+<form method=POST action="../test/bbs.cgi?guid=ON"><input name=subject><input type=hidden name=bbs value=pinkcafe>
+<input type=hidden name=key value=1700000001><input type=submit name=submit value=書き込む></form>
+"""
+private let screenForm = """
+<form method=POST action="/test/bbs.cgi?guid=ON"><input type=hidden name=bbs value=pinkcafe>
+<input type=hidden name=time value=1><input type=submit name=submit value=新規スレッド作成画面へ></form>
+"""
+
+private func subjectValue(_ request: URLRequest) -> Bool { body(request).contains("subject=") }
+
+@Test func 板のページのフォームから1回だけ立てる() async throws {
+    let done = Reply.page("<title>書きこみました。</title>", headers: ["X-PostPlace": "soft/1800000000"])
+    let transport = FakeTransport([.page(createForm()), done])
+    let outcome = try await poster(transport).create(newThread, board: board)
+    #expect(outcome == .success(number: nil, place: ThreadID(board: "soft", key: "1800000000")))
+    let requests = await transport.requests
+    #expect(requests.map { $0.url!.absoluteString } == ["https://egg.5ch.io/soft/", "https://egg.5ch.io/test/bbs.cgi"])
+    #expect(requests[1].value(forHTTPHeaderField: "Referer") == "https://egg.5ch.io/soft/")
+    #expect(body(requests[1]) == "site=top_software&bbs=soft&time=1798490309&cert=c"
+        + "&subject=%91%E8%96%BC%26%23128512%3B&FROM=%96%BC%91O&mail=sage&MESSAGE=1%0D%0A2"
+        + "&submit=%90V%8BK%83X%83%8C%83b%83h%8D%EC%90%AC")
+}
+
+@Test func BBSPINKは作成画面を経て立て返信のフォームは使わない() async throws {
+    let transport = FakeTransport([.page(replyForm + replyForm + screenForm), .page(createForm("pinkcafe")), success])
+    #expect(try await poster(transport).create(newThread, board: pink) == .success(number: nil))
+    let posts = await transport.posts
+    #expect(posts.count == 2)
+    #expect(posts.allSatisfy { $0.url!.absoluteString.hasPrefix("https://mercury.bbspink.com/test/bbs.cgi") })
+    #expect(!subjectValue(posts[0]) && !body(posts[0]).contains("key="))
+    #expect(subjectValue(posts[1]) && !body(posts[1]).contains("key="))
+}
+
+@Test(arguments: [
+    replyForm, createForm("other"), createForm().replacingOccurrences(of: #"name="subject""#, with: #"name="title""#),
+    replyForm.replacingOccurrences(of: "pinkcafe", with: "soft"),
+    screenForm.replacingOccurrences(of: "pinkcafe", with: "other"),
+    screenForm.replacingOccurrences(of: "新規スレッド作成画面へ", with: "検索").replacingOccurrences(of: "pinkcafe", with: "soft"),
+]) func 使えるフォームがなければ何も送らない(html: String) async {
+    let transport = FakeTransport([.page(html)])
+    await #expect(throws: PostError.noThreadForm) { try await poster(transport).create(newThread, board: board) }
+    #expect(await transport.posts.isEmpty)
+}
+
+@Test func 作成画面がエラーなら理由を返し立てない() async throws {
+    let error = Reply.page("<title>ＥＲＲＯＲ！</title><body>立てられません</body>")
+    let transport = FakeTransport([.page(screenForm), error])
+    #expect(try await poster(transport).create(newThread, board: pink) == .failure(message: "立てられません"))
+    #expect(await transport.posts.count == 1)
+}
+
+@Test func 作成画面にフォームがなければ立てない() async {
+    let transport = FakeTransport([.page(screenForm), .page(screenForm)])
+    await #expect(throws: PostError.noThreadForm) { try await poster(transport).create(newThread, board: pink) }
+    #expect(await transport.posts.count == 1)
+}
+
+@Test(arguments: ["other/1800000000", "soft/1", "soft/1800000000/x", "../x/1800000000", "soft", "", "https://egg.5ch.io/soft/1800000000"])
+func 異常なX_PostPlaceと別の板は使わない(place: String) async throws {
+    let done = Reply.page("<title>書きこみました。</title>", headers: ["X-PostPlace": place])
+    let transport = FakeTransport([.page(createForm()), done])
+    #expect(try await poster(transport).create(newThread, board: board) == .success(number: nil))
+}
+
+@Test func スレ立ての確認は同意の1回だけ送り返信の確認には使えない() async throws {
+    let confirmPage = Reply.page("""
+    <title>書き込み確認</title><body><form method="POST" action="../test/bbs.cgi?guid=ON">
+    <input type="hidden" name="subject" value="題"><input type="hidden" name="MESSAGE" value="1">
+    <input type="hidden" name="bbs" value="soft"><input type="submit" name="submit" value="新規スレッド作成"></form></body>
+    """)
+    let transport = FakeTransport([.page(createForm()), confirmPage, success])
+    guard case let .confirm(_, form) = try await poster(transport).create(newThread, board: board) else {
+        Issue.record("確認画面にならない")
+        return
+    }
+    #expect(await poster(transport).confirm(form) == .failure(message: "書き込めませんでした"))
+    #expect(await transport.posts.count == 1)
+    #expect(await poster(transport).confirmCreation(form, board: board) == .success(number: nil))
+    let posts = await transport.posts
+    #expect(posts.count == 2)
+    #expect(posts[1].value(forHTTPHeaderField: "Referer") == "https://egg.5ch.io/soft/")
+}
+
+private func creationFields(_ fields: [String: String], action: String = "https://egg.5ch.io/test/bbs.cgi") -> PostForm {
+    PostForm(action: URL(string: action)!, fields: fields.map { .init(name: $0.key, value: $0.value) })
+}
+
+@Test(arguments: [
+    creationFields(["bbs": "soft", "key": "1700000001", "subject": "題"]),
+    creationFields(["bbs": "soft", "key": "1700000001"]),
+    creationFields(["bbs": "soft"]), creationFields(["bbs": "soft", "subject": " "]),
+    creationFields(["bbs": "other", "subject": "題"]),
+    creationFields(["bbs": "soft", "subject": "題"], action: "https://example.com/test/bbs.cgi"),
+]) func スレ立てでない確認のフォームは送らない(form: PostForm) async {
+    let transport = FakeTransport([])
+    #expect(await poster(transport).confirmCreation(form, board: board) == .failure(message: "書き込めませんでした"))
+    #expect(await transport.requests.isEmpty)
+}
+
+@Test(arguments: [Reply.failure(.timedOut), .page("", status: 502)])
+fileprivate func スレ立ても送った後の異常は不明で送り直さない(reply: Reply) async throws {
+    let transport = FakeTransport([.page(createForm()), reply])
+    #expect(try await poster(transport).create(newThread, board: board) == .unknown)
+    #expect(await transport.posts.count == 1)
+}
