@@ -8,6 +8,15 @@ private let cardPadding = NSSize(width: 16, height: 12)
 final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
     var didLayoutViewport: () -> Void = {}
+    var moveToEnd: () -> Void = {}
+
+    // 標準の末尾への移動は見積もりの位置へ飛ぶので、実際の位置へ直す
+    override func moveToEndOfDocument(_ sender: Any?) {
+        super.moveToEndOfDocument(sender)
+        moveToEnd()
+    }
+
+    override func scrollToEndOfDocument(_ sender: Any?) { moveToEnd() }
 
     // 公開されたのは macOS 27 からなので、26 では親にあるときだけ呼ぶ
     override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
@@ -89,11 +98,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private(set) var popover: PostPopover?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    var animate: (NSScrollView, CGFloat) -> Void = { scroll, y in
+    var animate: (NSScrollView, CGFloat, @escaping @MainActor () -> Void) -> Void = { scroll, y, done in
         NSAnimationContext.runAnimationGroup { _ in
             scroll.contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
         } completionHandler: {
-            MainActor.assumeIsolated { scroll.reflectScrolledClipView(scroll.contentView) }
+            MainActor.assumeIsolated {
+                scroll.reflectScrolledClipView(scroll.contentView)
+                done()
+            }
         }
     }
     /// ツリーで文字を選んでいる間に届き、組み直しを待っている内容
@@ -218,7 +230,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.isRichText = false
         text.backgroundColor = .postPage
         text.drawCards = { [weak self] in self?.drawCards(in: $0) }
-        text.didLayoutViewport = { [weak self] in self?.placeCards() }
+        text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
+        text.didLayoutViewport = { [weak self] in
+            self?.placeCards()
+            // 配置の途中で高さを変えると配置し直しが重なるので、後で合わせる
+            Task { self?.fitViewport() }
+        }
         text.textContainerInset = Self.inset
         text.textContainer?.lineFragmentPadding = 0
         text.textContainer?.widthTracksTextView = false
@@ -391,10 +408,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
         if isFirst {
             // 新着がないのは全部読んだスレだけなので、末尾から見せる
-            scrollTo(newTop() ?? (state.firstUnread == nil ? .greatestFiniteMagnitude : 0))
+            move { [self] in newTop() ?? (state.firstUnread == nil ? endTop() : 0) }
             openedAt = clip.bounds.minY
-        } else if isUnmoved, added, let top = newTop() {
-            scrollTo(top)
+        } else if isUnmoved, added, newTop() != nil {
+            move { [self] in newTop() }
             openedAt = nil
         } else {
             restore(anchor)
@@ -413,8 +430,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     private func scrollToEnd() {
-        let y = max(0, text.frame.height - clip.bounds.height)
-        if reducesMotion() { scrollTo(y) } else { animate(scroll, y) }
+        guard !reducesMotion(), let end = endTop() else { return move { [self] in endTop() } }
+        let y = clamped(end)
+        animate(scroll, y) { [weak self] in
+            // 動いている間に利用者が動かしていれば、引き戻さない
+            guard let self, abs(clip.bounds.minY - y) < 1 else { return }
+            move { [self] in endTop() }
+        }
+    }
+
+    /// 最後のカードが画面の下端に来る位置
+    private func endTop() -> CGFloat? {
+        order.last.flatMap(cardRect).map { ($0.maxY + Self.inset.height).rounded(.up) - clip.bounds.height }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -505,9 +532,26 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // sizeToFit は内容が増えても高さが追いつかないことがある
     @objc private func fitHeight() {
+        setHeight(order.last.flatMap(cardRect).map { $0.maxY + Self.inset.height }
+                  ?? layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2)
+    }
+
+    private func setHeight(_ height: CGFloat) {
         // 半端な高さは後で画素に合わせて直され、そのたびに読んでいた位置がずれる
-        let height = ceil(layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2)
-        text.setFrameSize(NSSize(width: text.frame.width, height: max(height, clip.bounds.height)))
+        let height = max(ceil(height), clip.bounds.height)
+        if height != text.frame.height { text.setFrameSize(NSSize(width: text.frame.width, height: height)) }
+    }
+
+    // TextKit の見積もりが変わると文字が縮んだり伸びたりするので、画面に置いた実際の下端に高さを合わせる
+    private func fitViewport() {
+        guard !posts.isEmpty, let viewport = layout.textViewportLayoutController.viewportRange else { return }
+        if let last = cards.last, last.number == order.last, offset(viewport.endLocation) >= text.textStorage!.length {
+            setHeight(last.rect.maxY + Self.inset.height)
+            if clip.bounds.minY > clamped(clip.bounds.minY) { scrollTo(clip.bounds.minY) }
+        } else if clip.bounds.maxY >= text.frame.height - 1 {
+            // 端まで来てもまだ続くので、先へ進めるように伸ばす
+            setHeight(text.frame.height + clip.bounds.height)
+        }
     }
 
     func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation,
@@ -540,24 +584,34 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         ranges[number].flatMap { lineTop($0.location) }
     }
 
-    /// 移る先の位置。TextKit は画面の外の配置を捨てることがあるので、なければ全体を置き直す
-    private func targetTop(_ number: Int) -> CGFloat? {
-        if top(of: number) == nil { finishLayout() }
-        return top(of: number)
-    }
-
-    private func dividerTop() -> CGFloat {
+    private func dividerTop() -> CGFloat? {
         guard let number = divider, let at = ranges[number]?.location, let style,
               let top = lineTop(at - PostRenderer.divider(style: style).length)
-        else { return 0 }
+        else { return nil }
         // 直前のレスの終わりが少し見えるようにする
         return top - 48
     }
 
+    private func clamped(_ y: CGFloat) -> CGFloat {
+        min(max(0, y), max(0, text.frame.height - clip.bounds.height))
+    }
+
     private func scrollTo(_ y: CGFloat) {
-        let limit = max(0, text.frame.height - clip.bounds.height)
-        clip.scroll(to: NSPoint(x: 0, y: min(max(0, y), limit)))
+        clip.scroll(to: NSPoint(x: 0, y: clamped(y)))
         scroll.reflectScrolledClipView(clip)
+    }
+
+    /// 移る → 画面を配置する → 実際の位置を見て直す。画面に置くまで、移る先は見積もりのことがある
+    private func move(to target: () -> CGFloat?) {
+        for _ in 0..<5 {
+            // TextKit は画面の外の配置を捨てることがある
+            if target() == nil { finishLayout() }
+            guard let y = target() else { return }
+            scrollTo(y)
+            layout.textViewportLayoutController.layoutViewport()
+            fitViewport()
+            guard let now = target(), abs(clamped(now) - clip.bounds.minY) >= 0.5 else { return }
+        }
     }
 
     private func fragment(atY y: CGFloat) -> NSTextLayoutFragment? {
@@ -574,7 +628,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     private func restore(_ anchor: Anchor?) {
-        if let anchor, let top = top(of: anchor.number) { scrollTo(top - anchor.gap) }
+        guard let anchor, ranges[anchor.number] != nil else { return }
+        move { [self] in top(of: anchor.number).map { $0 - anchor.gap } }
     }
 
     // MARK: - カード
@@ -739,28 +794,39 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     // MARK: - 操作
 
     func select(post: Int) {
-        guard ranges[post] != nil, let top = targetTop(post) else { return }
+        guard ranges[post] != nil else { return }
+        if top(of: post) == nil { finishLayout() }
+        guard let top = top(of: post) else { return }
         selectedPost = post
         text.needsDisplay = true
-        if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { scrollTo(top - Self.margin) }
+        if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { show(post: post) }
+    }
+
+    /// 見出しを画面の上端の近くにする
+    private func show(post: Int) {
+        guard ranges[post] != nil else { return }
+        move { [self] in top(of: post).map { $0 - Self.margin } }
     }
 
     func jumpToFirstUnread() {
-        finishLayout()
         guard isTree else {
-            if divider != nil { scrollTo(dividerTop()) }
+            if divider != nil { move { [self] in dividerTop() } }
             return
         }
         guard let firstNew else { return }
+        // 表示の順で次を探すので、全部の位置がいる
+        finishLayout()
         // 今の位置より下の次の新着へ。なければ最初へ戻る
-        let limit = max(0, text.frame.height - clip.bounds.height)
-        let targets = order.lazy.filter { $0 >= firstNew }.compactMap { self.top(of: $0) }.map { min($0 - Self.margin, limit) }
-        if let y = targets.first(where: { $0 > self.clip.bounds.minY + 1 }) ?? targets.first { scrollTo(y) }
+        let targets = order.filter { $0 >= firstNew }
+        let below = targets.first { number in
+            top(of: number).map { clamped($0 - Self.margin) > clip.bounds.minY + 1 } == true
+        }
+        if let number = below ?? targets.first { show(post: number) }
     }
 
     /// 最初の新着が見える位置。新着がなければ nil
     private func newTop() -> CGFloat? {
-        guard isTree else { return divider == nil ? nil : dividerTop() }
+        guard isTree else { return dividerTop() }
         guard let firstNew, let number = order.first(where: { $0 >= firstNew }), let top = top(of: number) else { return nil }
         return top - Self.margin
     }
@@ -777,7 +843,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         guard let first else { return }
         // 選んだ後にスクロールして画面の外にあれば、戻してから出す
-        if let rect = rects(first).first, !clip.bounds.intersects(rect) { scrollTo(rect.minY - Self.margin) }
+        if let rect = rects(first).first, !clip.bounds.intersects(rect) {
+            move { [self] in rects(first).first.map { $0.minY - Self.margin } }
+        }
         showPopover(targets, at: first)
     }
 
@@ -800,7 +868,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let attributes = text.textStorage!.attributes(at: charIndex, effectiveRange: nil)
         if let anchor = attributes[.postAnchor] as? ClosedRange<Int> {
-            if let top = targetTop(anchor.lowerBound) { scrollTo(top - Self.margin) }
+            show(post: anchor.lowerBound)
         } else if let thread = attributes[.postThread] as? ThreadLink {
             Task.immediate { await model.open(thread) }
         } else if let url = attributes[.postLink] as? URL, ["http", "https"].contains(url.scheme?.lowercased()) {
