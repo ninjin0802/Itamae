@@ -57,10 +57,30 @@ final class PostTextView: NSTextView {
 
     /// 右クリックで標準の動きが選び直す前の、利用者が選んでいた範囲
     private(set) var selectionBeforeMenu: [NSRange] = []
+    private var selectionInMenu: [NSRange] = []
 
     override func menu(for event: NSEvent) -> NSMenu? {
         selectionBeforeMenu = selectedRanges.map(\.rangeValue)
-        return super.menu(for: event)
+        let menu = super.menu(for: event)
+        selectionInMenu = selectedRanges.map(\.rangeValue)
+        return menu
+    }
+
+    // 標準の動きが選んだ単語が残ると、次の引用がその単語だけになる
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        let before = selectionBeforeMenu, picked = selectionInMenu
+        guard before != picked, let end = before.map({ NSMaxRange($0) }).max() else { return }
+        let shown = (string as NSString).substring(to: min(end, (string as NSString).length))
+        // 項目の動作はこの通知より後に届くことがあるので、メニューの操作がすべて終わってから戻す
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                // 項目が選択を変えたか、本文が作り直されていれば触らない
+                guard let self, self.selectedRanges.map(\.rangeValue) == picked, self.string.hasPrefix(shown),
+                      end <= (self.string as NSString).length else { return }
+                self.selectedRanges = before.map { NSValue(range: $0) }
+            }
+        }
     }
 
     /// `range` の文字。画像と動画の枠は除く

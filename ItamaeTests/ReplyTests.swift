@@ -234,6 +234,64 @@ import Testing
         #expect(message(s) == ">>2\n" + expected, "\(message(s).debugDescription)")
     }
 
+    /// `number` の本文の `found` の上で右クリックする
+    private func rightClick(_ s: Screen, on found: String) throws -> NSMenu {
+        let rect = try #require(s.controller.rects((s.string as NSString).range(of: found)).first)
+        return try rightClick(s, NSPoint(x: rect.minX + 3, y: rect.midY))
+    }
+
+    private func selected(_ s: Screen) -> String {
+        (s.string as NSString).substring(with: s.controller.text.selectedRange())
+    }
+
+    private let worded: (Int) -> String = { "alpha beta \($0)" }
+
+    // 閉じた通知は項目の動作より先に届くので、通知の直後はまだ単語を選んでいる
+    @Test(arguments: ["", "beta 2"])
+    func 右クリックで選ばれた単語は閉じた後に元へ戻りコピーには使える(before: String) async throws {
+        let s = try await shown(3, worded); defer { s.clean() }
+        let text = s.controller.text
+        text.setSelectedRange((s.string as NSString).range(of: before))
+        if before.isEmpty { text.setSelectedRange(NSRange(location: 0, length: 0)) }
+        let menu = try rightClick(s, on: "alpha beta 1")
+        text.didCloseMenu(menu, with: nil)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(text.writeSelection(to: board, type: .string))
+        #expect(board.string(forType: .string) == "alpha")
+        try await turn()
+        #expect(selected(s) == before)
+
+        let again = try rightClick(s, center(s, 2))
+        let item = again.items[1]
+        text.didCloseMenu(again, with: nil)
+        NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+        #expect(message(s) == ">>2\n> \(before.isEmpty ? "alpha beta 2" : before)\n", "\(message(s).debugDescription)")
+    }
+
+    @Test func 項目が選択を変えたときと本文が作り直されたときは戻さない() async throws {
+        let s = try await shown(3, worded); defer { s.clean() }
+        let text = s.controller.text
+        func open() throws -> NSMenu {
+            text.setSelectedRange((s.string as NSString).range(of: "beta 2"))
+            return try rightClick(s, on: "alpha beta 1")
+        }
+        var menu = try open()
+        text.didCloseMenu(menu, with: nil)
+        text.setSelectedRange((s.string as NSString).range(of: "beta 3"))
+        try await turn()
+        #expect(selected(s) == "beta 3")
+
+        menu = try open()
+        text.didCloseMenu(menu, with: nil)
+        s.preferences.showsTree = true
+        s.preferences.fontSize += 4
+        try await turn()
+        let rebuilt = text.selectedRange()
+        try await turn()
+        #expect(text.selectedRange() == rebuilt && selected(s) != "beta 2")
+    }
+
     @Test func 画像の枠は入れず引用する文字がなければ番号だけを入れる() async throws {
         let s = try await shown(2, { $0 == 1 ? "見て <br> https://example.invalid/a.jpg" : " <br> " }); defer { s.clean() }
         #expect(s.string.contains("\u{FFFC}"))
