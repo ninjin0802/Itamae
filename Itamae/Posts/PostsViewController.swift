@@ -118,6 +118,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
+    /// カードの位置。描くときの TextKit は配置を持たないことがあるので、配置し終えた直後に測って覚える
+    private var cards: [Int: NSRect] = [:]
+    /// 幅を変えている途中で、覚えた位置が古い
+    private var isResizing = false
 
     init(model: AppModel, preferences: Preferences) {
         self.model = model
@@ -268,9 +272,11 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         resizeAnchor = anchor
         closePopover()
         container.size = NSSize(width: width, height: 0)
+        isResizing = true
         resizeTask?.cancel()
         let finish = { [weak self] in
             guard let self else { return }
+            isResizing = false
             // 字下げの上限は幅で変わる
             if isTree, !posts.isEmpty, builtLimit != indentLimit { rebuild() }
             finishLayout()
@@ -489,6 +495,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private func finishLayout() {
         layout.ensureLayout(for: layout.documentRange)
         fitHeight()
+        cards = [:]
+        for number in order { cards[number] = measureCard(number) }
         text.needsDisplay = true
     }
 
@@ -564,6 +572,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     /// レス1つを囲むカード（本文の座標）
     func cardRect(_ number: Int) -> NSRect? {
+        isResizing ? measureCard(number) : cards[number]
+    }
+
+    private func measureCard(_ number: Int) -> NSRect? {
         guard let range = ranges[number], let top = top(of: number), let bottom = lineBottom(NSMaxRange(range) - 1)
         else { return nil }
         let indent = indents[number] ?? 0
@@ -585,10 +597,20 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // 描く範囲にあるカードだけを描く。レスごとのビューは作らない
     private func drawCards(in rect: NSRect) {
-        // カードは段落より少し下まで伸びるので、上に余裕を持って探し始める
-        guard !posts.isEmpty, let first = fragment(atY: rect.minY - 40) else { return }
-        let at = offset(first.rangeInElement.location)
-        let start = firstIndex { NSMaxRange($0) <= at }
+        let start: Int
+        if isResizing {
+            // カードは段落より少し下まで伸びるので、上に余裕を持って探し始める
+            guard let first = fragment(atY: rect.minY - 40) else { return }
+            let at = offset(first.rangeInElement.location)
+            start = firstIndex { NSMaxRange($0) <= at }
+        } else {
+            var low = 0, high = order.count
+            while low < high {
+                let middle = (low + high) / 2
+                if cards[order[middle]].map({ $0.maxY < rect.minY }) == true { low = middle + 1 } else { high = middle }
+            }
+            start = low
+        }
         // separatorColor は薄いので、コントラストを上げる設定では濃い色にする
         let border: NSColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .secondaryLabelColor : .separatorColor
         for index in start..<order.count {
