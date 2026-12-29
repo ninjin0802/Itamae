@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mac専ブラ UI見本 5案</title>
+<style>
+:root{color-scheme:light dark;--page:light-dark(#fff,#16181b);--pink:light-dark(#1b1d21,#eceef1);--psub:light-dark(#555b64,#a9afb8)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;padding:0;background:var(--page);color:var(--pink);font:16px/1.7 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+button{all:unset;box-sizing:border-box;cursor:pointer}
+:focus-visible{outline:2px solid #0a6cff;outline-offset:2px}
+h1,h2,h3,p,ul{margin:0;padding:0}
+.top,.about,.scroller{max-width:1180px;margin-inline:auto}
+.top{padding:36px 20px 20px}
+h1{font-size:34px;line-height:1.2;font-weight:700}
+.top p{color:var(--psub);margin-top:8px;max-width:44em}
+nav{position:sticky;top:0;z-index:5;background:var(--page);border-block:1px solid light-dark(#dcdfe4,#303439)}
+nav div{max-width:1180px;margin:auto;padding:0 12px;display:flex;align-items:center;overflow-x:auto}
+nav a{flex:none;color:inherit;text-decoration:none;font-size:14px;padding:11px 9px}
+nav a:hover{text-decoration:underline}
+#mode{flex:none;margin-left:auto;font-size:14px;padding:6px 12px;border:1px solid light-dark(#b9bec6,#4a5058);border-radius:6px}
+section{padding:36px 20px 44px;background:var(--ground)}
+.about{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:8px 40px;margin-bottom:22px}
+.about h2{font-size:26px;line-height:1.3}
+.about>div>p{margin-top:6px}
+dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:15px}
+dt{font-weight:600}dd{margin:0}
+@media(max-width:700px){.about{grid-template-columns:minmax(0,1fr)}}
+.scroller{overflow-x:auto;padding-bottom:4px}
+
+/* ウインドウ共通 */
+.win{width:1140px;height:640px;display:flex;flex-direction:column;overflow:hidden;border-radius:11px;background:var(--w);color:var(--ink);border:1px solid light-dark(#0003,#fff2);box-shadow:0 18px 40px -18px #0007;font-size:14px;line-height:1.7}
+.bar{flex:none;height:46px;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--line)}
+.lights{display:flex;gap:8px;flex:none}.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i+i{background:#febc2e}.lights i+i+i{background:#28c840}
+.bar b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.find{margin-left:auto;flex:none;width:190px;padding:3px 10px;border-radius:6px;background:var(--sel);color:var(--sub);font-size:13px}
+.cols{flex:1;min-height:0;display:grid}
+.pane{overflow-y:auto;border-right:1px solid var(--line)}.pane:last-child{border:0}
+.sub{color:var(--sub);font-size:12px}
+.an{color:var(--ac)}.an:hover{text-decoration:underline}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere}
+.new{color:var(--ac);font-weight:600;font-variant-numeric:tabular-nums}
+#pop{position:fixed;z-index:20;max-width:400px;padding:10px 14px;border-radius:8px;box-shadow:0 10px 30px #0005;font-size:14px;line-height:1.7;pointer-events:none}
+#pop[hidden]{display:none}
+
+/* A */
+#a{--ground:light-dark(#cfdfee,#1c2a38)}
+.A{--w:light-dark(#fff,#1f2124);--side:light-dark(#eaf0f6,#292d32);--ink:light-dark(#1c1e22,#e9ebee);--sub:light-dark(#5d646e,#a2a9b3);--line:light-dark(#e1e5ea,#34383e);--ac:light-dark(#0560d6,#6db0ff);--sel:light-dark(#d9e6f6,#34445a)}
+.A .cols{grid-template-columns:190px 310px 1fr}
+.A .side{background:var(--side);padding:10px}
+.side h3{font-size:12px;color:var(--sub);padding:10px 10px 2px;font-weight:600}
+.side div{padding:4px 10px;border-radius:6px}.side .on{background:var(--sel);font-weight:600}
+.A .row{margin:2px 8px;padding:9px 12px;border-radius:8px;display:grid;grid-template-columns:1fr auto;gap:0 10px}
+.A .row.on{background:var(--sel)}.A .row strong{font-weight:600;line-height:1.5}
+.A .row .sub{grid-column:1/-1}
+.A .post{padding:13px 28px;max-width:640px}
+.A .post .txt{font-size:15px;line-height:1.8}
+
+/* B */
+#b{--ground:light-dark(#b9c4c0,#222b29)}
+.B{--w:light-dark(#fdfdfd,#191b1c);--ink:light-dark(#17191a,#dfe1e0);--sub:light-dark(#61686a,#9aa1a2);--line:light-dark(#e6e8e8,#2b2f30);--ac:light-dark(#1e4f8f,#92bbec);--sel:light-dark(#f0f2f2,#282c2d)}
+.B .bar{border:0}
+.B .body{flex:1;overflow-y:auto;position:relative}
+.B h3{font:600 30px/1.5 "Hiragino Mincho ProN","Noto Serif JP",serif;padding:30px 0 26px 190px;max-width:850px}
+.B .post{display:grid;grid-template-columns:150px minmax(0,600px);gap:40px;padding:0 0 30px}
+.B .meta{text-align:right;line-height:1.6}.B .meta b{font:400 20px/1.6 "Hiragino Mincho ProN",serif;display:block}
+.B .txt{font:17px/2.05 "Hiragino Mincho ProN","Noto Serif JP",serif}
+.B .open{padding:4px 12px;border-radius:6px;background:var(--sel);font-size:13px;flex:none}
+.B .drawer{position:absolute;inset:0 auto 0 0;width:360px;background:var(--w);border-right:1px solid var(--line);box-shadow:12px 0 30px #0002;padding:8px 20px;overflow-y:auto}
+.B .drawer[hidden]{display:none}
+.B .drawer div{padding:10px 0;border-bottom:1px solid var(--line)}
+.B .foot{flex:none;padding:8px 20px;display:flex;gap:14px;align-items:center}
+.B .foot span{flex:1;height:3px;background:var(--line)}.B .foot i{display:block;height:3px;width:77%;background:var(--ac)}
+
+/* C */
+#c{--ground:light-dark(#d8c9cf,#33262c)}
+.C{--w:light-dark(#efefef,#202020);--ink:light-dark(#000,#e4e4e4);--sub:light-dark(#555,#aaa);--line:light-dark(#c4c4c4,#3d3d3d);--ac:light-dark(#0000e0,#8fb0ff);--sel:light-dark(#fff,#333);--nm:light-dark(#0b6b2e,#6fcf8e);--ti:light-dark(#c00000,#ff8d85);font-size:13px;line-height:1.5}
+.C .bar{height:38px}
+.C .cols{grid-template-columns:150px 1fr}
+.C .side{padding:4px}.C .side div{padding:1px 8px;border-radius:0}.C .side h3{padding:6px 8px 0}
+.C .main{display:grid;grid-template-rows:auto 215px auto 1fr;min-height:0}
+.C .tabs{display:flex;border-bottom:1px solid var(--line)}
+.C .tabs div{padding:4px 14px;border-right:1px solid var(--line);max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.C .tabs .on{background:var(--sel);font-weight:600}
+.C .list{overflow-y:auto;background:var(--sel);border-bottom:1px solid var(--line)}
+.C .ln{display:grid;grid-template-columns:34px 1fr 54px 54px 60px 60px;padding:2px 10px;gap:8px;font-variant-numeric:tabular-nums}
+.C .ln>*{text-align:right}.C .ln>:nth-child(2){text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.C .ln.hd{position:sticky;top:0;background:var(--w);color:var(--sub);border-bottom:1px solid var(--line)}
+.C .ln.on{background:light-dark(#cfe0ff,#2f4263)}
+.C .posts{overflow-y:auto;padding:8px 14px}
+.C .posts h3{color:var(--ti);font-size:17px;font-weight:400;margin-bottom:6px}
+.C .post{margin-bottom:9px}.C .nm{color:var(--nm);font-weight:700}.C .post .txt{padding-left:30px;font-size:14px}
+
+/* D */
+#d{--ground:light-dark(#f3cf6b,#40351a)}
+.D{--w:light-dark(#fff,#1e1e20);--ink:light-dark(#202124,#e8e8ea);--sub:light-dark(#62656b,#a5a8ae);--line:light-dark(#e4e4e6,#37373b);--ac:light-dark(#8a4b00,#f5c451);--sel:light-dark(#fdf3d7,#3a3322)}
+.D .cols{grid-template-columns:240px 1fr 250px}
+.D .t{padding:9px 16px;line-height:1.5}.D .t.on{background:var(--sel);font-weight:600}
+.D .tree{padding:16px 24px}
+.D .kids{margin-left:10px;padding-left:20px;border-left:2px solid var(--line)}
+.D .node{padding:7px 0}
+.D .node .txt{font-size:15px}
+.D .big>.node .txt{font-size:17px;font-weight:600}
+.D .talk{margin-bottom:10px}
+.D .talk>.kids{border-color:light-dark(#e2ab1f,#b98a1c)}
+.D .insp{padding:16px}.D .insp h3{font-size:13px;margin-bottom:6px}
+.D .hot{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.6}
+
+/* E */
+#e{--ground:light-dark(#37457a,#171d38);color:#fff}
+.E{--w:light-dark(#f4f5fa,#14182b);--ink:light-dark(#171b2e,#e6e9f7);--sub:light-dark(#585f7c,#a0a8c9);--line:light-dark(#d6d9e7,#2a3052);--ac:light-dark(#b01657,#ff8fbd);--sel:light-dark(#e3e6f2,#232946)}
+.E .cols{grid-template-columns:repeat(3,1fr)}
+.E .col{display:flex;flex-direction:column;border-right:1px solid var(--line)}.E .col:last-child{border:0}
+.E .hd{padding:10px 16px;border-bottom:1px solid var(--line);line-height:1.5}
+.E .hd b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.E .flow{flex:1;overflow-y:auto}
+.E .post{padding:7px 16px;display:grid;grid-template-columns:26px 1fr auto;gap:8px}
+.E .fresh{background:var(--sel)}
+
+/* クレジット */
+#credit{--ground:light-dark(#e6e7ea,#212327)}
+.cr{width:360px;margin:auto;border-radius:11px;background:light-dark(#fff,#2a2c30);border:1px solid light-dark(#0003,#fff2);box-shadow:0 18px 40px -18px #0007;padding:14px 16px 26px;text-align:center;font-size:14px;max-width:100%}
+.cr svg{display:block;margin:16px auto 8px}.cr h3{font-size:20px}
+.cr p{color:var(--psub)}.cr .links{margin-top:14px;display:grid;gap:2px;color:light-dark(#0560d6,#6db0ff)}
+.cr .fine{font-size:12px;margin-top:14px}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Mac専ブラ UI見本 5案</h1>
+  <p>同じスレを5通りの見せ方で並べました。青などの色がついた「&gt;&gt;3」に重ねると、元のレスが出ます。スレとレスはすべて見本用の作り物です。</p>
+</header>
+<nav aria-label="案を選ぶ"><div>
+  <a href="#a">A 標準</a><a href="#b">B 読みもの</a><a href="#c">C 高密度</a><a href="#d">D 会話</a><a href="#e">E 実況</a><a href="#credit">クレジット</a>
+  <button id="mode" type="button">ダークで見る</button>
+</div></nav>
+
+<section id="a"><div class="about"><div><h2>A 標準</h2><p>Mac の「メール」に近い3列。板、スレ、レスを左から順にたどります。</p></div>
+<dl><dt>向く使い方</dt><dd>いくつかの板を毎日ひと回りする</dd><dt>気になる点</dt><dd>見慣れた形なので、個性は控えめ</dd></dl></div><div class="scroller" tabindex="0" aria-label="A案の画面"><div class="win A" id="wa"></div></div></section>
+
+<section id="b"><div class="about"><div><h2>B 読みもの</h2><p>本文だけを明朝体で大きく見せます。番号や時刻は左の余白に逃がし、スレ一覧は必要なときだけ開きます。</p></div>
+<dl><dt>向く使い方</dt><dd>長文や良スレをじっくり読む</dd><dt>気になる点</dt><dd>1画面に入るレスが少なく、スレの行き来が一手増える</dd></dl></div><div class="scroller" tabindex="0" aria-label="B案の画面"><div class="win B" id="wb"></div></div></section>
+
+<section id="c"><div class="about"><div><h2>C 高密度</h2><p>灰色の地、緑の名前、赤いスレタイトル。昔からの2chの配色を整え、表とタブで情報を詰めました。</p></div>
+<dl><dt>向く使い方</dt><dd>勢いや新着を見ながら大量のスレをさばく</dd><dt>気になる点</dt><dd>文字が小さく、はじめての人には詰まって見える</dd></dl></div><div class="scroller" tabindex="0" aria-label="C案の画面"><div class="win C" id="wc"></div></div></section>
+
+<section id="d"><div class="about"><div><h2>D 会話</h2><p>返信を元のレスの下にまとめます。返信が集まったレスほど大きくなり、右側にも抜き出します。</p></div>
+<dl><dt>向く使い方</dt><dd>誰が何に答えたのか、流れを追う</dd><dt>気になる点</dt><dd>番号順ではなくなるので、番号順への切り替えも必要</dd></dl></div><div class="scroller" tabindex="0" aria-label="D案の画面"><div class="win D" id="wd"></div></div></section>
+
+<section id="e"><div class="about"><div><h2>E 実況</h2><p>複数のスレを横に並べて同時に流します。背景に色がついているのが新着です。</p></div>
+<dl><dt>向く使い方</dt><dd>番組やイベントを見ながら複数スレを追う</dd><dt>気になる点</dt><dd>同時に開く分、5案の中ではメモリと通信が増えやすい</dd></dl></div><div class="scroller" tabindex="0" aria-label="E案の画面"><div class="win E" id="we"></div></div></section>
+
+<section id="credit"><div class="about"><div><h2>クレジット画面</h2><p>どの案でも共通です。メニューの「このアプリについて」から開きます。</p></div>
+<dl><dt>載せるもの</dt><dd>バージョン、作者、ライセンス、使用ライブラリ</dd><dt>仮の内容</dt><dd>作者名と番号は決まりしだい差し替え</dd></dl></div>
+<div class="cr"><div class="lights"><i></i><i></i><i></i></div>
+<svg width="92" height="92" viewBox="0 0 100 100" aria-hidden="true"><rect x="4" y="4" width="92" height="92" rx="21" fill="#e4eaf0"/><rect x="13" y="22" width="74" height="6" rx="3" fill="#7a4a24"/>
+ <path d="M18 28h20.5v46q-10 4-20.5 0zM39.7 28h20.6v46q-10.3 4-20.6 0zM61.5 28H82v46q-10.500 4-20.500 0z" fill="#1d3f7c"/>
+ <path d="M23.500 40l9.500 10-9.500 10M45 40l9.500 10-9.500 10" fill="none" stroke="#fff" stroke-width="5.500" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M67.500 44.500l5.500-4.500v20" fill="none" stroke="#fff" stroke-width="5.500" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h3>いたまえ</h3><p>バージョン 0.1.0（ビルド 1）</p><p>作者 ninjin（仮）</p>
+<div class="links"><span>使用ライブラリとライセンス</span><span>ソースコード</span><span>不具合を報告</span></div>
+<p class="fine">MIT License<br>5ちゃんねる公式のアプリではありません</p></div></section>
+
+<div id="pop" hidden></div>
+<script>
+{
+const P=[
+ [1,'20:14:02','mR4xTq0','キーボードの沼にはまった人のスレです。\n質問するときは、使っているOSと予算を書いてください。\n次スレは>>950が立ててください。'],
+ [2,'20:15:40','c81KdPz','立て乙'],
+ [3,'20:19:11','Yw2nLe7','60%にしたら矢印キーがなくて、3日で元に戻した'],
+ [4,'20:21:35','h0VbS5a','>>3\nわかる。慣れる前に仕事が進まなくなる'],
+ [5,'20:24:08','Qd9uFt3','>>3\nレイヤーは設定した? 右手のホームポジションに矢印を置くと世界が変わるよ'],
+ [6,'20:26:50','Yw2nLe7','>>5\nそれ詳しく。Macでもできる?'],
+ [7,'20:29:17','Qd9uFt3','>>6\nできる。キーボード側に書き込む方式なら、OSは関係ない'],
+ [8,'20:41:03','x7GkAo1','静音スイッチを買ったら、静かすぎて打った気がしない'],
+ [9,'20:42:26','c81KdPz','>>8\nぜいたくな悩みで草'],
+ [10,'20:55:44','Bn3iWr8','会社に1台、家に3台ある。なぜなのか'],
+ [11,'20:57:01','h0VbS5a','>>10\n正常です'],
+ [12,'20:58:39','tE6pJy4','>>10\n3台で止まっているなら軽症'],
+ [13,'21:06:12','Yw2nLe7','>>5\n試したら快適すぎた。ありがとう'],
+].map(([n,t,id,b])=>({n,t,id,b,to:+(b.match(/^>>(\d+)/)||[])[1]||0}));
+const T=[
+ ['【沼】自作キーボード総合 Part42',13,3,86,'21:06'],['Mac miniを静かに使うスレ 8台目',412,12,64,'21:04'],
+ ['安くて良いモニターを教えてくれ',268,5,41,'20:58'],['机の上を見せ合うスレ 23',731,0,37,'20:51'],
+ ['初めての自作、見積もりを見て',156,8,33,'20:49'],['ケーブルの整理を諦めた人たち',94,1,18,'20:30'],
+ ['買って後悔したPCパーツ',880,0,15,'20:12'],['ファンの音で眠れないんだが',203,0,9,'19:47'],
+ ['深夜に組み立てを始めてしまった',47,0,6,'19:20'],
+];
+const NEW=11, $=i=>document.getElementById(i), M=(a,f)=>a.map(f).join('');
+const txt=(b,own=true)=>`<div class="txt">${b.replace(/>>(\d+)/g,(m,n)=>own&&P.some(p=>p.n==n)?`<button type="button" class="an" data-n="${n}">&gt;&gt;${n}</button>`:`&gt;&gt;${n}`)}</div>`;
+const L='<div class="lights"><i></i><i></i><i></i></div>', F='<span class="find">スレを検索</span>';
+const plus=n=>n?`<span class="new">+${n}</span>`:'<span></span>';
+const side='<h3>お気に入り</h3><div class="on">自作PC</div><div>Mac</div><div>プログラム</div><h3>保存済み</h3><div>読んだスレ</div><h3>板一覧</h3><div>ニュース</div><div>趣味</div><div>学問</div><div>料理</div><div>音楽</div><div>天文</div>';
+
+$('wa').innerHTML=`<div class="bar">${L}<b>${T[0][0]}</b>${F}</div><div class="cols"><div class="pane side">${side}</div><div class="pane" style="padding-top:6px">${M(T,(t,i)=>`<div class="row${i?'':' on'}"><strong>${t[0]}</strong>${plus(t[2])}<span class="sub">${t[1]}レス　勢い ${t[3]}</span></div>`)}</div><div class="pane">${M(P,p=>`<div class="post"><div class="sub"><b>${p.n}</b>　名無しさん　${p.t.slice(0,5)}　ID:${p.id}</div>${txt(p.b)}</div>`)}</div></div>`;
+
+$('wb').innerHTML=`<div class="bar">${L}<button type="button" class="open" aria-expanded="false">スレ一覧</button><span class="sub">自作PC</span>${F}</div><div class="body"><h3>${T[0][0]}</h3>${M(P,p=>`<div class="post"><div class="meta sub"><b>${p.n}</b>${p.t.slice(0,5)}<br>${p.id}</div>${txt(p.b)}</div>`)}<div class="drawer" hidden>${M(T,t=>`<div>${t[0]} ${plus(t[2])}</div>`)}</div></div><div class="foot sub">13件中10件まで既読<span><i></i></span>新着3件</div>`;
+
+$('wc').innerHTML=`<div class="bar">${L}<b>自作PC</b>${F}</div><div class="cols"><div class="pane side">${side}</div><div class="main"><div class="tabs"><div class="on">自作PC</div><div>Mac</div><div>プログラム</div></div><div class="list"><div class="ln hd"><span>番号</span><span>タイトル</span><span>レス</span><span>新着</span><span>勢い</span><span>最終</span></div>${M(T,(t,i)=>`<div class="ln${i?'':' on'}"><span>${i+1}</span><span>${t[0]}</span><span>${t[1]}</span><span class="new">${t[2]||''}</span><span>${t[3]}</span><span>${t[4]}</span></div>`)}</div><div class="tabs"><div class="on">${T[0][0]}</div><div>${T[1][0]}</div><div>${T[4][0]}</div></div><div class="posts"><h3>${T[0][0]}</h3>${M(P,p=>`<div class="post">${p.n} ：<span class="nm">名無しさん</span>：${p.t} ID:${p.id}${txt(p.b)}</div>`)}</div></div></div>`;
+
+const kids=n=>P.filter(p=>p.to===n), all=n=>kids(n).reduce((s,k)=>s+1+all(k.n),0);
+const node=p=>`<div class="${p.to?'':'talk'}${all(p.n)>1?' big':''}"><div class="node"><div class="sub"><b>${p.n}</b>　${p.t.slice(0,5)}　ID:${p.id}${p.n>=NEW?' <span class="new">新着</span>':''}</div>${txt(p.b.replace(/^>>\d+\n/,''))}</div>${kids(p.n).length?`<div class="kids">${M(kids(p.n),node)}</div>`:''}</div>`;
+$('wd').innerHTML=`<div class="bar">${L}<b>${T[0][0]}</b>${F}</div><div class="cols"><div class="pane">${M(T,(t,i)=>`<div class="t${i?'':' on'}">${t[0]} ${plus(t[2])}</div>`)}</div><div class="pane tree">${M(kids(0),node)}</div><div class="pane insp"><h3>返信が集まったレス</h3>${M(P.filter(p=>all(p.n)).sort((x,y)=>all(y.n)-all(x.n)).slice(0,4),p=>`<div class="hot"><span class="new">${all(p.n)}件</span>　<button type="button" class="an" data-n="${p.n}">&gt;&gt;${p.n}</button><br>${p.b.replace(/^>>\d+\n/,'')}</div>`)}</div></div>`;
+
+const E=[[T[0][0],P.map(p=>[p.n,p.t,p.b]),true],
+ ['今夜の月食を見るスレ 3',[[201,'21:02:10','欠けはじめた!'],[202,'21:02:33','こっちは雲で何も見えない'],[203,'21:03:01','ベランダ寒すぎる'],[204,'21:03:48','双眼鏡だと赤いのがよくわかる'],[205,'21:04:15','犬も一緒に見てる'],[206,'21:05:02','雲が切れた! 間に合った'],[207,'21:05:20','おめでとう'],[208,'21:05:57','もう半分くらい?'],[209,'21:06:08','半分過ぎたね']]],
+ [T[8][0],[[39,'20:58:12','電源を入れたら無音なんだけど'],[40,'20:58:50','補助電源は挿した?'],[41,'20:59:31','挿した'],[42,'21:00:04','もう一回見てこい'],[43,'21:03:22','挿さってなかった'],[44,'21:03:40','知ってた'],[45,'21:04:01','様式美'],[46,'21:05:33','起動した。みんなありがとう'],[47,'21:06:02','おやすみ']]]];
+$('we').innerHTML=`<div class="bar">${L}<b>実況中のスレ 3件</b>${F}</div><div class="cols">${M(E,([t,ps,own])=>`<div class="col"><div class="hd"><b>${t}</b><span class="sub">${ps.length?ps[ps.length-1][0]:0}レス　自動更新中</span></div><div class="flow">${M(ps,(p,i)=>`<div class="post${i>=ps.length-3?' fresh':''}"><span class="sub">${p[0]}</span>${txt(p[2],own)}<span class="sub">${p[1]}</span></div>`)}</div></div>`)}</div>`;
+document.querySelectorAll('.E .flow').forEach(f=>f.scrollTop=1e5);
+
+const pop=$('pop'), hide=()=>pop.hidden=true;
+const show=e=>{const b=e.target.closest?.('.an');if(!b)return;
+  const p=P.find(p=>p.n==b.dataset.n),s=getComputedStyle(b.closest('.win')),r=b.getBoundingClientRect();
+  pop.innerHTML=`<div style="font-size:12px;color:${s.getPropertyValue('--sub')}">${p.n}　名無しさん　${p.t}</div>${txt(p.b,false)}`;
+  pop.style.cssText=`background:${s.getPropertyValue('--w')};color:${s.getPropertyValue('--ink')};border:1px solid ${s.getPropertyValue('--line')}`;
+  pop.hidden=false;
+  pop.style.left=Math.max(8,Math.min(r.left,innerWidth-pop.offsetWidth-8))+'px';
+  pop.style.top=(r.top-pop.offsetHeight-6>50?r.top-pop.offsetHeight-6:r.bottom+6)+'px'};
+for(const t of['mouseover','focusin','click'])document.addEventListener(t,show);
+for(const t of['mouseout','focusout'])document.addEventListener(t,hide);
+addEventListener('scroll',hide,true);
+document.querySelector('.open').onclick=e=>{const d=document.querySelector('.drawer');d.hidden=!d.hidden;e.target.setAttribute('aria-expanded',!d.hidden)};
+
+let dark=matchMedia('(prefers-color-scheme:dark)').matches;
+const paint=()=>{document.documentElement.style.colorScheme=dark?'dark':'light';$('mode').textContent=dark?'ライトで見る':'ダークで見る'};
+$('mode').onclick=()=>{dark=!dark;paint()};paint();
+const fit=()=>{const w=document.querySelector('.scroller').clientWidth;document.querySelectorAll('.win').forEach(x=>x.style.zoom=Math.max(.6,Math.min(1,w/1140)))};
+const wide=new ResizeObserver(fit);wide.observe(document.body);addEventListener("resize",fit);fit();
+}
+</script>
+</body>
+</html>

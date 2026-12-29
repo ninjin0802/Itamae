@@ -1,0 +1,532 @@
+import AppKit
+import ItamaeCore
+import Observation
+
+/// 単独のキーは、表の文字入力での行選びより先に受ける
+private final class MainWindow: NSWindow {
+    var handleKey: (NSEvent) -> Bool = { _ in false }
+
+    /// タブを閉じたら true
+    var closeTab: () -> Bool = { false }
+
+    // `⌘W` はメニューから来る。ウインドウの閉じるボタンは、タブがあってもウインドウを閉じる
+    override func performClose(_ sender: Any?) {
+        if sender is NSMenuItem, closeTab() { return }
+        super.performClose(sender)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleKey(event) { return }
+        super.sendEvent(event)
+    }
+}
+
+final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation,
+    NSToolbarItemValidation {
+    private enum Item {
+        static let sort = NSToolbarItem.Identifier("sort")
+        static let search = NSToolbarItem.Identifier("search")
+        static let searchAll = NSToolbarItem.Identifier("searchAll")
+        static let posts = NSToolbarItem.Identifier("postsSeparator")
+        static let progress = NSToolbarItem.Identifier("progress")
+        static let compose = NSToolbarItem.Identifier("compose")
+        static let mode = NSToolbarItem.Identifier("mode")
+        static let autoRefresh = NSToolbarItem.Identifier("autoRefresh")
+        static let autoScroll = NSToolbarItem.Identifier("autoScroll")
+        static let newThread = NSToolbarItem.Identifier("newThread")
+    }
+
+    static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
+
+    /// 添字 0 が降順、1 が昇順
+    static func directions(_ sort: ThreadSort) -> [String] {
+        sort == .number ? ["降順（板の上から）", "昇順（板の下から）"] : ["降順（多い順）", "昇順（少ない順）"]
+    }
+
+    private let model: AppModel
+    private let preferences: Preferences
+    private let split = NSSplitViewController()
+    let sidebar: SidebarViewController
+    let threadList: ThreadListViewController
+    let posts: PostsViewController
+    private(set) var newThread: NewThreadSheet?
+    var presentSearch: (NSWindow, NSWindow) -> Void = { $0.beginSheet($1) }
+    let titleSearch: TitleSearchSheet
+    var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
+    private let progress = NSToolbarItem(itemIdentifier: Item.progress)
+    private let autoRefresh: AutoRefresh
+    private let refreshButton = NSButton()
+    private let followButton = NSButton()
+    private let mode = NSToolbarItemGroup(itemIdentifier: Item.mode, titles: ["番号順", "ツリー"], selectionMode: .selectOne,
+                                          labels: ["番号順", "ツリー"], target: nil, action: nil)
+
+    init(model: AppModel, preferences: Preferences, defaults: UserDefaults = .standard,
+         searchTransport: any HTTPTransport = URLSessionTransport(
+             session: URLSession(configuration: TitleSearchSheet.configuration()))) {
+        self.model = model
+        self.preferences = preferences
+        sidebar = SidebarViewController(model: model, defaults: defaults)
+        threadList = ThreadListViewController(model: model, preferences: preferences)
+        posts = PostsViewController(model: model, preferences: preferences)
+        autoRefresh = AutoRefresh(model: model, preferences: preferences, now: { Date() })
+        titleSearch = TitleSearchSheet(search: TitleSearch(transport: searchTransport, version: AppInfo.version))
+
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = 170
+        let threadsItem = NSSplitViewItem(contentListWithViewController: threadList)
+        threadsItem.minimumThickness = 260
+        let postsItem = NSSplitViewItem(viewController: posts)
+        postsItem.minimumThickness = 380
+        split.splitViewItems = [sidebarItem, threadsItem, postsItem]
+
+        let window = MainWindow(contentViewController: split)
+        window.title = "いたまえ"
+        window.titleVisibility = .hidden
+        window.styleMask.insert(.fullSizeContentView)
+        // contentViewController を入れるとウインドウが縮むので、大きさはその後で指定する
+        window.setContentSize(NSSize(width: 1140, height: 720))
+        window.center()
+        // 見本の幅を初期値にする。保存された幅があれば、名前を付けた時点でそちらになる
+        window.layoutIfNeeded()
+        split.splitView.setPosition(190, ofDividerAt: 0)
+        split.splitView.setPosition(500, ofDividerAt: 1)
+        split.splitView.autosaveName = "MainSplit"
+        window.setFrameAutosaveName("Main")
+        super.init(window: window)
+
+        window.delegate = self
+        // 指定しないと板の検索欄が最初の入力先になり、単独のキーが文字になる
+        window.initialFirstResponder = sidebar.outline
+        titleSearch.onOpen = { [weak self] link in
+            Task.immediate { await model.open(link) }
+            self?.focusPosts(nil)
+        }
+        window.handleKey = { [weak self] in self?.handleKey($0) ?? false }
+        window.closeTab = { [weak model] in
+            guard let model, model.tabs.count > 1 else { return false }
+            Task.immediate { await model.closeTab(model.tabIndex) }
+            return true
+        }
+        autoRefresh.isWindowVisible = { [weak window] in window?.occlusionState.contains(.visible) == true }
+        posts.isWindowVisible = autoRefresh.isWindowVisible
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(screensDidSleep),
+                              name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(screensDidWake),
+                              name: NSWorkspace.screensDidWakeNotification, object: nil)
+
+        for (button, symbol, label, action) in [
+            (refreshButton, "arrow.triangle.2.circlepath", "自動更新", #selector(toggleAutoRefresh(_:))),
+            (followButton, "arrow.down.to.line", "自動スクロール", #selector(toggleAutoScroll(_:))),
+        ] {
+            button.setButtonType(.pushOnPushOff)
+            button.bezelStyle = .toolbar
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.imagePosition = .imageOnly
+            button.setAccessibilityLabel(label)
+            button.target = self
+            button.action = action
+        }
+        updateToggles()
+        posts.onFollowChange = { [weak self] in self?.updateToggles() }
+        Task { [weak self, preferences] in
+            for await _ in Observations({ preferences.autoRefresh }) {
+                guard let self else { return }
+                updateToggles()
+            }
+        }
+
+        mode.label = "表示の順"
+        mode.target = self
+        mode.action = #selector(selectMode(_:))
+        Task { [weak self, preferences] in
+            for await showsTree in Observations({ preferences.showsTree }) {
+                guard let self else { return }
+                mode.selectedIndex = showsTree ? 1 : 0
+            }
+        }
+        // 最初の観測を待たずに、覚えている側を選んでおく
+        mode.selectedIndex = preferences.showsTree ? 1 : 0
+
+        let toolbar = NSToolbar(identifier: "Main")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+
+        progress.label = "読み込み中"
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.startAnimation(nil)
+        spinner.setAccessibilityLabel("読み込み中")
+        progress.view = spinner
+        progress.isBordered = false
+        progress.isHidden = true
+        Task { [weak self, model] in
+            for await isLoading in Observations({ model.isLoading }) {
+                guard let self else { return }
+                progress.isHidden = !isLoading
+            }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("xib は使わない") }
+
+    /// 保存済みの内容を先に出し、お気に入りがあれば先頭の板を選ぶ
+    func start() {
+        Task.immediate { await model.start() }
+        Task.immediate { await model.restoreTabs() }
+        if let first = model.favorites.first {
+            Task.immediate { await model.select(.board(first)) }
+        }
+    }
+
+    /// 書き込めなかった内容を画面に出す。スレ立てはシートが開いたままなので、ここですることはない
+    func reveal(_ unsent: AppModel.Unsent) {
+        guard case .post(let id, let host) = unsent else { return }
+        Task.immediate {
+            if let index = model.tabs.firstIndex(where: { $0.id == id }) {
+                await model.selectTab(index)
+            } else {
+                await model.open(id, host: host, newTab: true)
+            }
+        }
+        // タブが上限で開けなければ、ほかのスレの欄は開かない
+        if model.thread?.id == id { posts.openCompose() }
+    }
+
+    // MARK: - 見えているか
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        autoRefresh.schedule()
+        posts.scheduleRead()
+    }
+
+    @objc private func screensDidSleep() { autoRefresh.screensAsleep = true }
+
+    @objc private func screensDidWake() { autoRefresh.screensAsleep = false }
+
+    // MARK: - ツールバー
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.sidebarTrackingSeparator, Item.sort, Item.newThread, Item.searchAll, Item.search, Item.posts, .flexibleSpace, Item.progress,
+         Item.autoRefresh, Item.autoScroll, Item.mode, Item.compose]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch identifier {
+        case Item.sort:
+            let item = NSMenuToolbarItem(itemIdentifier: identifier)
+            item.label = "並べ替え"
+            item.toolTip = "並べ替え"
+            item.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "並べ替え")
+            let menu = NSMenu()
+            for (index, sort) in Self.sorts.enumerated() {
+                let entry = menu.addItem(withTitle: sort.1, action: #selector(sortThreads(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.tag = index
+            }
+            menu.addItem(.separator())
+            for (index, title) in Self.directions(preferences.threadSort).enumerated() {
+                let entry = menu.addItem(withTitle: title, action: #selector(sortDirection(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.tag = index
+            }
+            item.menu = menu
+            return item
+        case Item.newThread:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "スレを立てる"
+            item.toolTip = "スレを立てる（⇧⌘N）"
+            item.image = NSImage(systemSymbolName: "plus.bubble", accessibilityDescription: "スレを立てる")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(openNewThread(_:))
+            return item
+        case Item.searchAll:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "全板のスレタイ検索"
+            item.toolTip = "全板のスレタイ検索（⇧⌘F）"
+            item.image = NSImage(systemSymbolName: "text.magnifyingglass", accessibilityDescription: "全板のスレタイ検索")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(searchAllThreads(_:))
+            return item
+        case Item.search:
+            let item = NSSearchToolbarItem(itemIdentifier: identifier)
+            item.searchField.placeholderString = "スレを検索"
+            item.searchField.sendsSearchStringImmediately = true
+            item.searchField.target = self
+            item.searchField.action = #selector(filterThreads(_:))
+            item.preferredWidthForSearchField = 220
+            return item
+        case Item.posts:
+            return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split.splitView, dividerIndex: 1)
+        case Item.progress:
+            return progress
+        case Item.mode:
+            return mode
+        case Item.autoRefresh, Item.autoScroll:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            let button = identifier == Item.autoRefresh ? refreshButton : followButton
+            item.label = button.accessibilityLabel() ?? ""
+            item.view = button
+            return item
+        case Item.compose:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "書き込む"
+            item.toolTip = "書き込む（⌘N）"
+            item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "書き込む")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(toggleCompose(_:))
+            return item
+        default:
+            return nil
+        }
+    }
+
+    // 入力のたびと、×で消したときに呼ばれる
+    @objc private func filterThreads(_ sender: NSSearchField) {
+        model.filter = sender.stringValue
+    }
+
+    // MARK: - 移動
+
+    private var canNavigate: Bool { window?.attachedSheet == nil && posts.viewer == nil }
+
+    // 入力欄や検索欄、ボタンにいるときは渡さない
+    private func handleKey(_ event: NSEvent) -> Bool {
+        // `⌃Tab` は、メニューより先にキー操作の移動に取られることがある
+        if event.keyCode == 48, canNavigate, event.modifierFlags.intersection([.command, .option, .control]) == .control {
+            if event.modifierFlags.contains(.shift) { previousTab(nil) } else { nextTab(nil) }
+            return true
+        }
+        guard canNavigate, let window, let responder = window.firstResponder,
+              [window, posts.text, threadList.table, sidebar.outline].contains(where: { $0 === responder }),
+              event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+        else { return false }
+        let shift = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        // 板一覧の Space は分類の開閉
+        case 49 where responder !== sidebar.outline: posts.page(shift ? -1 : 1)
+        case 36, 76:
+            guard responder === posts.text, posts.selectedPost != nil else { return false }
+            posts.showReferences()
+        default:
+            switch shift ? nil : event.charactersIgnoringModifiers?.lowercased() {
+            case "j": nextPost(nil)
+            case "k": previousPost(nil)
+            case "n": jumpToNewPost(nil)
+            case "r": replyToSelectedPost(nil)
+            default: return false
+            }
+        }
+        return true
+    }
+
+    @objc func focusBoards(_ sender: Any?) {
+        split.splitViewItems[0].isCollapsed = false
+        window?.makeFirstResponder(sidebar.outline)
+    }
+
+    @objc func searchBoards(_ sender: Any?) {
+        split.splitViewItems[0].isCollapsed = false
+        window?.makeFirstResponder(sidebar.field)
+    }
+
+    @objc func focusThreads(_ sender: Any?) { window?.makeFirstResponder(threadList.table) }
+
+    @objc func focusPosts(_ sender: Any?) { window?.makeFirstResponder(posts.text) }
+
+    @objc func previousThread(_ sender: Any?) { Task.immediate { await model.go(-1) } }
+
+    @objc func nextThread(_ sender: Any?) { Task.immediate { await model.go(1) } }
+
+    @objc func previousTab(_ sender: Any?) { Task.immediate { await model.selectAdjacentTab(-1) } }
+
+    @objc func nextTab(_ sender: Any?) { Task.immediate { await model.selectAdjacentTab(1) } }
+
+    @objc func newTab(_ sender: Any?) { model.newTab() }
+
+    @objc func nextPost(_ sender: Any?) { selectPost(1) }
+
+    @objc func previousPost(_ sender: Any?) { selectPost(-1) }
+
+    // 続けて Return で参照先を出せるように、レスの列へ移る
+    private func selectPost(_ step: Int) {
+        guard posts.canFollow else { return }
+        focusPosts(nil)
+        posts.selectAdjacent(step)
+    }
+
+    @objc func jumpToNewPost(_ sender: Any?) { posts.jumpToFirstUnread() }
+
+    @objc func replyToSelectedPost(_ sender: Any?) {
+        if let number = posts.replyTarget { posts.reply(to: number) }
+    }
+
+    @objc func pageForward(_ sender: Any?) { posts.page(1) }
+
+    @objc func pageBackward(_ sender: Any?) { posts.page(-1) }
+
+    // レスの列の外にいるときの ⌘↑ ⌘↓
+    override func moveToBeginningOfDocument(_ sender: Any?) { posts.jumpToStart() }
+
+    override func moveToEndOfDocument(_ sender: Any?) { posts.jumpToEnd() }
+
+    @objc func searchThreads(_ sender: Any?) {
+        window?.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first?.beginSearchInteraction()
+    }
+
+    @objc func findInThread(_ sender: Any?) { posts.find.open() }
+
+    @objc func findNext(_ sender: Any?) { posts.find.step(1) }
+
+    @objc func findPrevious(_ sender: Any?) { posts.find.step(-1) }
+
+    @objc func searchAllThreads(_ sender: Any?) {
+        guard let window, window.attachedSheet == nil else { return }
+        presentSearch(window, titleSearch)
+        titleSearch.makeFirstResponder(titleSearch.field)
+    }
+
+    @objc func refresh(_ sender: Any?) {
+        let responder = window?.firstResponder
+        let inList = responder === sidebar.outline || responder === threadList.table
+        // 追いかけていなければ、下に並べた分をツリーの中へ戻してから取る
+        if !inList, !posts.isFollowing { posts.untail() }
+        Task.immediate { await model.refresh(list: inList) }
+    }
+
+    // MARK: - メニュー
+
+    @objc private func sortThreads(_ sender: NSMenuItem) {
+        preferences.threadSort = Self.sorts[sender.tag].0
+    }
+
+    @objc private func sortDirection(_ sender: NSMenuItem) {
+        preferences.threadAscending = sender.tag == 1
+    }
+
+    @objc func toggleFavorite(_ sender: Any?) {
+        if case .board(let board) = model.selection { model.toggleFavorite(board) }
+    }
+
+    @objc private func selectMode(_ sender: NSToolbarItemGroup) {
+        preferences.showsTree = sender.selectedIndex == 1
+    }
+
+    @objc func toggleTree(_ sender: Any?) {
+        preferences.showsTree.toggle()
+    }
+
+    @objc func toggleAutoRefresh(_ sender: Any?) {
+        preferences.autoRefresh.toggle()
+        updateToggles()
+    }
+
+    @objc func toggleAutoScroll(_ sender: Any?) {
+        if posts.isFollowing {
+            posts.stopFollowing()
+            posts.untail()
+        } else {
+            posts.follow()
+        }
+        updateToggles()
+    }
+
+    // オンは押し込んだ形と強調の色の両方で見せる
+    private func updateToggles() {
+        for (button, isOn) in [(refreshButton, preferences.autoRefresh), (followButton, posts.isFollowing)] {
+            button.state = isOn ? .on : .off
+            button.contentTintColor = isOn ? .controlAccentColor : nil
+        }
+        followButton.isEnabled = posts.canFollow
+        refreshButton.toolTip = "自動更新（⇧⌘R）"
+        followButton.toolTip = "自動スクロール（⇧⌘L）"
+    }
+
+    @objc func openCompose(_ sender: Any?) {
+        posts.openCompose()
+    }
+
+    private var canOpenNewThread: Bool {
+        if case .board = model.selection { window?.attachedSheet == nil } else { false }
+    }
+
+    @objc func openNewThread(_ sender: Any?) {
+        guard case .board(let board) = model.selection, newThread == nil, let window else { return }
+        let sheet = NewThreadSheet(model: model, board: board)
+        sheet.onClose = { [weak self] in self?.newThread = nil }
+        newThread = sheet
+        presentSheet(window, sheet)
+    }
+
+    @objc private func toggleCompose(_ sender: Any?) {
+        if posts.isComposeOpen { posts.closeCompose() } else { posts.openCompose() }
+    }
+
+    @objc func submitPost(_ sender: Any?) {
+        posts.composer.submit()
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        if item.itemIdentifier == Item.newThread { return canOpenNewThread }
+        return item.itemIdentifier != Item.compose || model.thread != nil
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(focusBoards(_:)), #selector(focusThreads(_:)), #selector(searchThreads(_:)),
+             #selector(searchBoards(_:)):
+            return canNavigate
+        case #selector(focusPosts(_:)), #selector(nextPost(_:)), #selector(previousPost(_:)),
+             #selector(pageForward(_:)), #selector(pageBackward(_:)),
+             #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)),
+             #selector(findInThread(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)):
+            return canNavigate && posts.canFollow
+        case #selector(jumpToNewPost(_:)): return canNavigate && posts.hasNewPosts
+        case #selector(replyToSelectedPost(_:)): return canNavigate && posts.canReply && posts.replyTarget != nil
+        case #selector(previousThread(_:)): return canNavigate && model.canGo(-1)
+        case #selector(nextThread(_:)): return canNavigate && model.canGo(1)
+        case #selector(refresh(_:)), #selector(searchAllThreads(_:)): return window?.attachedSheet == nil
+        case #selector(previousTab(_:)), #selector(nextTab(_:)): return canNavigate && model.tabs.count > 1
+        case #selector(newTab(_:)): return canNavigate && !model.tabs.isEmpty
+        default: break
+        }
+        if item.action == #selector(openCompose(_:)) { return model.thread != nil }
+        if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }
+        if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }
+        if item.action == #selector(toggleAutoRefresh(_:)) { item.state = preferences.autoRefresh ? .on : .off }
+        if item.action == #selector(toggleAutoScroll(_:)) {
+            item.state = posts.isFollowing ? .on : .off
+            return posts.canFollow
+        }
+        if item.action == #selector(submitPost(_:)) {
+            return posts.isComposeOpen && window?.attachedSheet == nil && posts.composer.canSend
+        }
+        if item.action == #selector(sortThreads(_:)) {
+            item.state = preferences.threadSort == Self.sorts[item.tag].0 ? .on : .off
+        }
+        if item.action == #selector(sortDirection(_:)) {
+            item.title = Self.directions(preferences.threadSort)[item.tag]
+            item.state = preferences.threadAscending == (item.tag == 1) ? .on : .off
+        }
+        if item.action == #selector(toggleFavorite(_:)) {
+            guard case .board(let board) = model.selection else {
+                item.title = "お気に入りに追加"
+                return false
+            }
+            let isFavorite = model.favorites.contains { $0.directory == board.directory }
+            item.title = isFavorite ? "お気に入りから外す" : "お気に入りに追加"
+        }
+        return true
+    }
+}

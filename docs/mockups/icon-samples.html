@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Itamae アイコン案 5つ</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16181b);--ink:light-dark(#1b1d21,#eceef1);--sub:light-dark(#555b64,#a9afb8);--line:light-dark(#dcdfe4,#303439)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:1000px;margin:auto;padding:36px 20px 60px}
+h1,h2,p{margin:0}h1{font-size:34px;line-height:1.25}h1+p{color:var(--sub);margin-top:8px;max-width:44em}
+.docks{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin:28px 0 12px;border-radius:12px;overflow:hidden}
+.desk{padding:44px 16px 20px;display:flex;justify-content:center}
+.desk.l{background:#a9c3d6}.desk.d{background:#1b2430}
+.dock{display:flex;gap:10px;padding:9px 12px;border-radius:19px;background:#fff6}.d .dock{background:#ffffff1f}
+.dock svg{width:50px;height:50px}
+article{display:grid;grid-template-columns:220px minmax(0,1fr);gap:12px 36px;align-items:center;padding:34px 0;border-top:1px solid var(--line)}
+article>svg{width:220px;height:220px}
+h2{font-size:24px;margin-bottom:6px}
+.note{color:var(--sub);margin-top:6px}
+.sizes{display:flex;align-items:end;gap:18px;margin-top:16px}
+.sizes div{text-align:center;font-size:13px;color:var(--sub);line-height:1.6}.sizes svg{display:block;margin:auto}
+@media(max-width:600px){article{grid-template-columns:minmax(0,1fr)}article>svg{width:170px;height:170px}.dock{gap:6px}.dock svg{width:44px;height:44px}}
+</style>
+</head>
+<body><main>
+<h1>Itamae アイコン案 5つ</h1>
+<p>「板前」の板は、掲示板の板。その掛け言葉を軸に作りました。Dock に並べた姿と、小さくしたときの見え方も確かめられます。</p>
+<div class="docks"><div class="desk l"><div class="dock"></div></div><div class="desk d"><div class="dock"></div></div></div>
+<div id="list"></div>
+</main>
+<script>
+{
+const wrap=(bg,body)=>`<rect x="4" y="4" width="92" height="92" rx="21" fill="${bg}"/>${body}`;
+const I=[
+['1 のれん','店先ののれんに「>>1」。3枚の布に1文字ずつ入れました。','小さくしても形が残り、専ブラだと伝わります。アプリ名が変わっても使えます。',
+ wrap('#e4eaf0',`<rect x="13" y="22" width="74" height="6" rx="3" fill="#7a4a24"/>
+ <path d="M18 28h20.5v46q-10 4-20.5 0zM39.7 28h20.6v46q-10.3 4-20.6 0zM61.5 28H82v46q-10.500 4-20.500 0z" fill="#1d3f7c"/>
+ <path d="M23.500 40l9.500 10-9.500 10M45 40l9.500 10-9.500 10" fill="none" stroke="#fff" stroke-width="5.500" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M67.500 44.500l5.500-4.500v20" fill="none" stroke="#fff" stroke-width="5.500" stroke-linecap="round" stroke-linejoin="round"/>`)],
+['2 まな板','まな板にレスの行を刻み、包丁を添えました。','「板」と「板前」の両方が入ります。16pxでは包丁が細くなります。',
+ wrap('#17614f',`<g transform="rotate(-10 50 50)"><rect x="17" y="29" width="66" height="47" rx="6" fill="#b87f42"/><rect x="17" y="25" width="66" height="47" rx="6" fill="#efc78d"/>
+ <path d="M25 38h24M25 48h19M25 58h24" stroke="#a86f35" stroke-width="4.500" stroke-linecap="round"/></g>
+ <g transform="rotate(12 66 48)"><path d="M59 38h15v40q-13-5-15-22z" fill="#f5f8fa"/><path d="M71 38h3v40l-3-1.200z" fill="#c3ced6"/><rect x="62" y="14" width="10" height="25" rx="4" fill="#33251d"/><circle cx="67" cy="21" r="1.500" fill="#d9b98c"/><circle cx="67" cy="31" r="1.500" fill="#d9b98c"/></g>`)],
+['3 木札','寿司屋の壁に並ぶ木札を、板一覧に見立てました。赤い札は新着です。','落ち着いた印象。何のアプリかは、ひと目では伝わりにくいです。',
+ wrap('#3d5a45',`<path d="M12 25h76" stroke="#22362a" stroke-width="4" stroke-linecap="round"/>
+ ${[[18,'#2c211a','#f0d2a0',30],[41,'#c22f22','#f7e1b8',38],[64,'#2c211a','#f0d2a0',30]].map(([x,c,w,h])=>`<path d="M${x+9} 25v7" stroke="#22362a" stroke-width="2"/><rect x="${x}" y="30" width="18" height="${h+16}" rx="2.500" fill="${w}"/><circle cx="${x+9}" cy="35" r="1.800" fill="#22362a"/><path d="M${x+9} 43v${h-6}" stroke="${c}" stroke-width="6" stroke-linecap="round"/>`).join('')}`)],
+['4 にぎり','シャリが吹き出しになったにぎり寿司。','親しみやすく、色で見つけやすいです。寿司のアプリと間違われるおそれがあります。',
+ wrap('#126e82',`<path d="M24 50h52q10 0 10 11t-10 11H45L33 84v-12h-9q-10 0-10-11t10-11z" fill="#fff"/>
+ <path d="M12 53q3-25 32-27 34-2 44 20 2 7-5 8-18-6-36-2-17 4-28 7-7 1-7-6z" fill="#ff7f50"/>
+ <path d="M29 33q7 9 6 20M46 27q8 11 7 24M64 28q7 10 6 22" fill="none" stroke="#ffd2bd" stroke-width="4" stroke-linecap="round"/>`)],
+['5 板前さん','ねじり鉢巻の板前さん。顔の形が吹き出しです。','いちばん覚えてもらいやすい顔。落ち着いた画面に対しては、少しにぎやかです。',
+ wrap('#f3bd3a',`<path d="M26 30h48q9 0 9 9v24q0 9-9 9H51L38 85V72H26q-9 0-9-9V39q0-9 9-9z" fill="#ffe3c7"/>
+ <path d="M24 29q26-23 52 0v6H24z" fill="#2a2320"/>
+ <path d="M15 32q35-9 70 0v10q-35-9-70 0z" fill="#fff"/><path d="M27 30l5 9M43 28l4 9M59 28l3 9M74 30l2 9" stroke="#2b62b3" stroke-width="3"/>
+ <path d="M82 33l10-7-1 10 3 8z" fill="#fff" stroke="#2b62b3" stroke-width="1.500" stroke-linejoin="round"/>
+ <path d="M32 53q4-5 8 0M60 53q4-5 8 0" fill="none" stroke="#2a2320" stroke-width="3.500" stroke-linecap="round"/><path d="M42 61q8 7 16 0" fill="none" stroke="#b5402c" stroke-width="3.500" stroke-linecap="round"/>`)],
+];
+const svg=(i,s='')=>`<svg viewBox="0 0 100 100" ${s} role="img" aria-label="${I[i][0]}">${I[i][3]}</svg>`;
+document.querySelectorAll('.dock').forEach(d=>d.innerHTML=I.map((_,i)=>svg(i)).join(''));
+document.getElementById('list').innerHTML=I.map((t,i)=>`<article>${svg(i)}<div><h2>${t[0]}</h2><p>${t[1].replace(/>/g,'&gt;')}</p><p class="note">${t[2]}</p><div class="sizes">${[64,32,16].map(n=>`<div>${svg(i,`width="${n}" height="${n}"`)}${n}px</div>`).join('')}</div></div></article>`).join('');
+}
+</script>
+</body></html>

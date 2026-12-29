@@ -1,0 +1,582 @@
+import AppKit
+import ItamaeCore
+import Testing
+@testable import Itamae
+
+/// 待ちを手で進める自動更新
+@MainActor private final class Timed {
+    let s = Screen()
+    let auto: AutoRefresh
+    var visible = true
+    /// 頼まれた待ちの秒数
+    private(set) var waits: [Double] = []
+    private var sleepers: [CheckedContinuation<Void, Never>?] = []
+
+    init(on: Bool = true) {
+        s.preferences.autoRefresh = on
+        weak var this: Timed?
+        auto = AutoRefresh(model: s.model, preferences: s.preferences, now: { this?.s.now ?? Date() })
+        this = self
+        auto.isWindowVisible = { this?.visible ?? false }
+        auto.sleep = { duration in
+            await withCheckedContinuation { continuation in
+                guard let this else { return continuation.resume() }
+                this.waits.append(Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18)
+                this.sleepers.append(continuation)
+            }
+        }
+    }
+
+    var isIdle: Bool { auto.timer == nil }
+    var requests: Int { get async { await s.transport.requests.count } }
+
+    func open(_ count: Int = 3, _ id: ThreadID = viewA) async throws {
+        await s.transport.set(datURL(id), dat(count))
+        let before = waits.count
+        await s.model.open(id, host: host)
+        try await s.wait { self.waits.count > before }
+        await settle()
+    }
+
+    /// 取り消された予定の後ろにある、今の予定が待ちに入るまで譲る
+    func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    private func resume(_ n: Int) {
+        sleepers[n]?.resume()
+        sleepers[n] = nil
+    }
+
+    /// 今の予定を実行して、取得が終わるまで待つ
+    func fire() async throws {
+        await settle()
+        let count = waits.count, before = await requests
+        s.now += waits[count - 1]
+        resume(count - 1)
+        for _ in 0..<500 {
+            if await requests > before, !s.model.isLoadingThread, isIdle || waits.count > count { return await settle() }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("取得が終わらない")
+    }
+
+    /// 取り消された予定も含めて、すべて起こす
+    func resumeAll() { sleepers.indices.forEach(resume) }
+
+    func clean() {
+        visible = false
+        auto.schedule()
+        resumeAll()
+        s.clean()
+    }
+}
+
+@MainActor struct AutoRefreshTests {
+    @Test func 設定は初めオフで覚えて戻せる() {
+        let s = Screen(); defer { s.clean() }
+        #expect(!s.preferences.autoRefresh)
+        s.preferences.autoRefresh = true
+        let saved = Preferences(defaults: UserDefaults(suiteName: s.suite)!)
+        #expect(saved.autoRefresh)
+        s.preferences.reset()
+        #expect(!s.preferences.autoRefresh)
+    }
+
+    @Test func 新着がなければ間隔を延ばしあれば30秒に戻す() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        #expect(t.waits.last == 30)
+        for wait in [60.0, 120, 120] {
+            try await t.fire()
+            #expect(t.waits.last == wait)
+        }
+        await t.s.transport.set(datURL(viewA), dat(5))
+        try await t.fire()
+        #expect(t.waits.last == 30 && t.s.model.thread?.posts.count == 5)
+    }
+
+    @Test func 手動で更新したらそこから数え直す() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        try await t.fire()
+        #expect(t.waits.last == 60)
+        t.s.now += 20
+        await t.s.model.refresh()
+        await t.settle()
+        #expect(t.waits.last == 30)
+    }
+
+    @Test func 続けて3回失敗したら止めて1回だけ知らせ手動の成功で再開する() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        await t.s.transport.remove(datURL(viewA))
+        for wait in [60.0, 120] {
+            try await t.fire()
+            #expect(t.waits.last == wait && t.s.model.notice == nil)
+        }
+        try await t.fire()
+        #expect(t.isIdle && t.s.preferences.autoRefresh)
+        #expect(t.s.model.notice == "自動更新を止めました。インターネットに接続できません" && t.s.model.canRetry)
+        t.auto.schedule()
+        #expect(t.isIdle)
+
+        await t.s.transport.set(datURL(viewA), dat(3))
+        t.s.now += 300
+        await t.s.model.retry()
+        #expect(!t.isIdle && t.s.model.notice == nil)
+        try await t.s.wait { t.waits.last == 30 }
+    }
+
+    @Test func 自動の更新が成功したら前の失敗の知らせを消す() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        await t.s.transport.remove(datURL(viewA))
+        t.s.now += 11
+        await t.s.model.refresh()
+        #expect(t.s.model.notice != nil)
+        await t.s.transport.set(datURL(viewA), dat(3))
+        try await t.s.wait { t.waits.last == 60 }
+        try await t.fire()
+        #expect(t.s.model.notice == nil)
+    }
+
+    @Test func 過去ログと1000レスでは止まる() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        await t.s.transport.setStatus(datURL(viewA), 404)
+        try await t.fire()
+        #expect(t.s.model.thread?.isGone == true && t.isIdle)
+
+        await t.s.transport.set(datURL(viewB), dat(1000) { "\($0)" })
+        await t.s.model.open(viewB, host: host)
+        #expect(t.s.model.thread?.posts.count == 1000)
+        t.auto.schedule()
+        #expect(t.isIdle)
+    }
+
+    @Test func 見えない間は待たず見えたら過ぎていればすぐ取る() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        t.visible = false
+        t.auto.schedule()
+        #expect(t.isIdle)
+        t.s.now += 10
+        t.visible = true
+        t.auto.schedule()
+        try await t.s.wait { t.waits.last == 20 }
+
+        t.auto.screensAsleep = true
+        #expect(t.isIdle)
+        t.s.now += 100
+        t.auto.screensAsleep = false
+        try await t.s.wait { t.waits.last == 0 }
+    }
+
+    @Test func 返信の確認が取得中で取れなくても予定は残る() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        t.s.now += 30
+        await t.s.transport.hold(datURL(viewA))
+        let check = Task { await t.s.model.checkReplies(viewA, host: host) }
+        await t.s.transport.waitFor(datURL(viewA))
+        let count = t.waits.count
+        t.resumeAll()
+        await t.settle()
+        // 待ち0で回り続けず、間隔をあけた予定が1つだけできる
+        #expect(!t.isIdle && t.waits.count == count + 1 && t.waits.last == 30)
+        await t.s.transport.remove(datURL(viewA))
+        await t.s.transport.release(datURL(viewA))
+        #expect(await check.value == false)
+        #expect(!t.isIdle)
+    }
+
+    @Test func 時計が戻っても間隔より長く待たない() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        let count = t.waits.count
+        t.s.now -= 3600
+        t.auto.schedule()
+        try await t.s.wait { t.waits.count > count }
+        #expect(t.waits.last == 30)
+    }
+
+    @Test func スレを切り替えたら前のスレの予定は残らない() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open(3, viewA)
+        try await t.fire()
+        t.s.now += 1
+        try await t.open(2, viewB)
+        #expect(t.waits.last == 30)
+        let before = await t.requests
+        t.s.now += 200
+        // 取り消した前の予定を起こしても、何も取らない
+        try await t.fire()
+        #expect(await t.s.transport.requests.dropFirst(before) == [datURL(viewB)])
+    }
+
+    @Test func 失敗の間隔の待ちが残っていても予定は途切れない() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        await t.s.transport.remove(datURL(viewA))
+        for wait in [11.0, 11, 21] {
+            t.s.now += wait
+            await t.s.model.refresh()
+        }
+        try await t.open(2, viewB)
+        await t.s.model.open(viewA, host: host)
+        try await t.s.wait { t.s.model.thread?.id == viewA && t.waits.last == 30 }
+        await t.settle()
+        let count = t.waits.count, before = await t.requests
+        t.s.now += 30
+        t.resumeAll()
+        try await t.s.wait { t.waits.count > count }
+        #expect(await t.requests == before && !t.isIdle)
+    }
+
+    @Test func オフの間の失敗は数えない() async throws {
+        let t = Timed(on: false); defer { t.clean() }
+        await t.s.model.open(viewA, host: host)
+        for wait in [11.0, 11, 21] {
+            t.s.now += wait
+            await t.s.model.refresh()
+        }
+        t.s.preferences.autoRefresh = true
+        try await t.s.wait { !t.isIdle }
+    }
+
+    @Test func オフなら予定がなくオンにすると始まる() async throws {
+        let t = Timed(on: false); defer { t.clean() }
+        await t.s.transport.set(datURL(viewA), dat(3))
+        await t.s.model.open(viewA, host: host)
+        #expect(t.isIdle && t.waits.isEmpty)
+        t.s.preferences.autoRefresh = true
+        try await t.s.wait { t.waits.last == 30 }
+        t.s.preferences.autoRefresh = false
+        try await t.s.wait { t.isIdle }
+    }
+}
+
+@MainActor struct AutoScrollTests {
+    /// 自動スクロールがオンで、末尾を見ている状態
+    private func screen(_ count: Int = 30, tree: Bool = false) async throws -> (Screen, () -> [CGFloat]) {
+        let s = Screen()
+        s.preferences.showsTree = tree
+        var moved: [CGFloat] = []
+        s.controller.reducesMotion = { false }
+        s.controller.animate = { scroll, y, done in
+            moved.append(y)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            done()
+        }
+        await s.transport.set(datURL(viewA), dat(count))
+        try await s.open(viewA, count: count)
+        if tree { s.scroll(to: s.controller.text.frame.height - s.height) } else { s.controller.follow() }
+        moved = []
+        return (s, { moved })
+    }
+
+    private func arrive(_ s: Screen, _ count: Int = 40) async throws {
+        await s.transport.set(datURL(viewA), dat(count))
+        s.now += 11
+        await s.model.refresh()
+        try await s.wait { s.controller.ranges.count == count }
+    }
+
+    private func bottom(_ s: Screen) -> CGFloat { s.controller.text.frame.height - s.height }
+
+    @Test func 末尾を見ていれば新着まで滑らかに動き既読が進む() async throws {
+        let (s, moved) = try await screen(); defer { s.clean() }
+        s.controller.readWait = {}
+        try await arrive(s)
+        #expect(moved() == [bottom(s)] && s.y == bottom(s))
+        try await s.wait { s.readUpTo == 40 }
+    }
+
+    @Test func 視差効果を減らすなら動きを付けずに移る() async throws {
+        let (s, moved) = try await screen(); defer { s.clean() }
+        s.controller.reducesMotion = { true }
+        try await arrive(s)
+        #expect(moved().isEmpty && s.y == bottom(s))
+    }
+
+    private func wheel(_ s: Screen, _ delta: Int32) {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)!
+        s.controller.scroll.scrollWheel(with: NSEvent(cgEvent: event)!)
+    }
+
+    private func live(_ s: Screen, to y: CGFloat) {
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: s.controller.scroll)
+        s.scroll(to: y)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: s.controller.scroll)
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: s.controller.scroll)
+    }
+
+    private func key(_ s: Screen, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                  windowNumber: s.window.windowNumber, context: nil, characters: " ",
+                                                  charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code))
+        s.controller.text.keyDown(with: event)
+    }
+
+    @Test func ホイールで上へ動かすとオフになり付いていかず戻ってもオンにしない() async throws {
+        let (s, moved) = try await screen(); defer { s.clean() }
+        #expect(s.controller.isFollowing)
+        wheel(s, -50)
+        #expect(s.controller.isFollowing, "下端の行き過ぎ")
+        wheel(s, 50)
+        #expect(!s.controller.isFollowing)
+        s.scroll(to: bottom(s))
+        let y = s.y
+        try await arrive(s)
+        #expect(!s.controller.isFollowing && moved().isEmpty && abs(s.y - y) < 1)
+    }
+
+    @Test func 上端では上へ回してもオフにしない() async throws {
+        let (s, _) = try await screen(2); defer { s.clean() }
+        #expect(s.y == 0)
+        wheel(s, 50)
+        live(s, to: -30)
+        #expect(s.controller.isFollowing)
+    }
+
+    @Test func スクロールバーやトラックパッドで上へ動かすとオフになる() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        live(s, to: bottom(s) + 40)
+        live(s, to: bottom(s))
+        #expect(s.controller.isFollowing, "下端の跳ね返り")
+        live(s, to: bottom(s) - 200)
+        #expect(!s.controller.isFollowing)
+    }
+
+    @Test(arguments: [(126, false), (116, false), (115, false), (49, true)] as [(UInt16, Bool)])
+    func 上へ動くキーでオフになる(code: UInt16, shift: Bool) async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        try key(s, 121)
+        try key(s, 49)
+        #expect(s.controller.isFollowing)
+        try key(s, code, shift ? .shift : [])
+        #expect(!s.controller.isFollowing)
+    }
+
+    @Test(arguments: [false, true]) func 別のレスへ移るとオフになる(unread: Bool) async throws {
+        let s = Screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewA), dat(30) { $0 == 30 ? "&gt;&gt;1" : "本文\($0)" })
+        try await s.open(viewA, count: 30)
+        s.controller.follow()
+        if unread {
+            s.model.markRead(upTo: 30)
+            await s.transport.set(datURL(viewA), dat(40))
+            s.now += 11
+            await s.model.refresh()
+            try await s.wait { s.controller.divider != nil }
+            #expect(s.controller.isFollowing)
+            s.controller.jumpToFirstUnread()
+        } else {
+            #expect(s.controller.isFollowing)
+            s.click(">>1")
+        }
+        #expect(!s.controller.isFollowing)
+    }
+
+    @Test func 別のスレを開くとオフになり戻ってもオフ() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewB), dat(2))
+        try await s.open(viewB, count: 2)
+        #expect(!s.controller.isFollowing)
+        try await s.open(viewA, count: 30)
+        #expect(!s.controller.isFollowing)
+    }
+
+    @Test func ツリーに切り替えるとオフになり番号順に戻してもオフ() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        s.preferences.showsTree = true
+        try await s.wait { !s.controller.isFollowing }
+        s.preferences.showsTree = false
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!s.controller.isFollowing)
+    }
+
+    @Test func 新着と幅の変更と文字の大きさと欄の開閉ではオフにしない() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        func layout() async throws {
+            s.controller.view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(s.controller.isFollowing)
+        }
+        try await arrive(s)
+        try await layout()
+        s.window.setContentSize(NSSize(width: 420, height: 700))
+        try await layout()
+        s.preferences.fontSize = 24
+        try await layout()
+        s.preferences.fontSize = 12
+        try await layout()
+        s.controller.openCompose()
+        try await layout()
+        for text in [String(repeating: "行\n", count: 8), ""] {
+            s.controller.composer.body.string = ""
+            s.controller.composer.body.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+            try await layout()
+        }
+        s.controller.closeCompose()
+        try await layout()
+    }
+
+    @Test func 選択の間はオンのまま待ち次の新着で追いつき入力の間は待たない() async throws {
+        let (s, moved) = try await screen(); defer { s.clean() }
+        var count = 30
+        func arrives(moves: Bool, following: Bool = true) async throws {
+            let before = moved().count
+            count += 5
+            try await arrive(s, count)
+            #expect(s.controller.isFollowing == following)
+            #expect(moved().count == before + (moves ? 1 : 0), "\(count)")
+            if moves { #expect(abs(s.y - bottom(s)) < 1) }
+        }
+        s.controller.text.setSelectedRange(NSRange(location: 0, length: 3))
+        try await arrives(moves: false)
+        s.controller.text.setSelectedRange(NSRange(location: 0, length: 0))
+        try await arrives(moves: true)
+
+        s.controller.openCompose()
+        s.controller.view.layoutSubtreeIfNeeded()
+        s.controller.composer.body.insertText("書きかけ", replacementRange: NSRange(location: 0, length: 0))
+        s.controller.view.layoutSubtreeIfNeeded()
+        try await arrives(moves: true)
+        s.controller.closeCompose()
+        s.controller.view.layoutSubtreeIfNeeded()
+        try await arrives(moves: true)
+
+        s.controller.stopFollowing()
+        try await arrives(moves: false, following: false)
+    }
+
+    @Test func 移っている途中で上へ動かすとオフにして引き戻さない() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        var finish: (@MainActor () -> Void)?
+        var stopped = false
+        s.controller.animate = { _, _, done in finish = done }
+        s.controller.stopAnimation = { _ in stopped = true }
+        try await arrive(s)
+        wheel(s, 50)
+        let y = s.y
+        finish?()
+        #expect(!s.controller.isFollowing && stopped && s.y == y)
+    }
+
+    // 長いスレでは、動きの途中で高さの見積もりが変わり、目標からずれて終わることがある
+    @Test func 動きがずれた位置で終わっても末尾へ直す() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        s.controller.animate = { scroll, y, done in
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y / 2))
+            done()
+        }
+        try await arrive(s)
+        #expect(s.controller.isFollowing && abs(s.y - bottom(s)) < 1, "\(s.y) \(bottom(s))")
+    }
+
+    @Test func 移っている途中でもう一度押すとその場で止まる() async throws {
+        let (s, _) = try await screen(); defer { s.clean() }
+        var finish: (@MainActor () -> Void)?
+        var stopped = false
+        s.controller.animate = { _, _, done in finish = done }
+        s.controller.stopAnimation = { _ in stopped = true }
+        try await arrive(s)
+        let y = s.y
+        s.controller.stopFollowing()
+        finish?()
+        #expect(stopped && s.y == y)
+    }
+
+    @Test func 読み込み中に押しても新着の境目へ戻さず末尾を追いかける() async throws {
+        let s = Screen(); defer { s.clean() }
+        s.controller.reducesMotion = { true }
+        await s.transport.set(datURL(viewA), dat(30))
+        try await s.open(viewA, count: 30)
+        s.model.markRead(upTo: 30)
+        s.controller.follow()
+        await s.transport.set(datURL(viewA), dat(40))
+        s.now += 11
+        await s.model.refresh()
+        try await s.wait { s.controller.ranges.count == 40 && abs(s.y - bottom(s)) < 1 }
+        #expect(s.controller.isFollowing)
+    }
+
+    @Test func 開いていないスレと読み込み前はオンにならない() {
+        let s = Screen(); defer { s.clean() }
+        s.controller.follow()
+        #expect(!s.controller.canFollow && !s.controller.isFollowing)
+    }
+
+    @Test func 書き込み欄にフォーカスがあっても本文が空なら付いていく() async throws {
+        let (s, moved) = try await screen(); defer { s.clean() }
+        s.controller.openCompose()
+        s.controller.view.layoutSubtreeIfNeeded()
+        #expect(s.window.firstResponder === s.controller.composer.body)
+        s.scroll(to: bottom(s))
+        try await arrive(s)
+        #expect(moved() == [bottom(s)])
+    }
+
+    @Test func ポップアップが出ている間は動かさない() async throws {
+        let s = Screen(); defer { s.clean() }
+        s.controller.reducesMotion = { true }
+        await s.transport.set(datURL(viewA), dat(30) { $0 == 30 ? "&gt;&gt;1" : "本文\($0)" })
+        try await s.open(viewA, count: 30)
+        s.controller.follow()
+        s.controller.select(post: 30)
+        s.controller.showReferences()
+        #expect(s.controller.popover != nil)
+        let y = s.y
+        await s.transport.set(datURL(viewA), dat(40) { $0 == 30 ? "&gt;&gt;1" : "本文\($0)" })
+        s.now += 11
+        await s.model.refresh()
+        try await s.wait { s.controller.ranges.count == 40 }
+        #expect(abs(s.y - y) < 1 && s.controller.isFollowing)
+        s.controller.closePopover()
+        await s.transport.set(datURL(viewA), dat(45))
+        s.now += 11
+        await s.model.refresh()
+        try await s.wait { s.controller.ranges.count == 45 && abs(s.y - bottom(s)) < 1 }
+    }
+
+    @Test func ツリーで選択中に自動で届いた新着は選択が外れるまで組み直さない() async throws {
+        let (s, _) = try await screen(tree: true); defer { s.clean() }
+        let text = s.controller.text
+        text.setSelectedRange(NSRange(location: 0, length: 3))
+        await s.transport.set(datURL(viewA), dat(40))
+        s.now += 31
+        _ = await s.model.autoRefresh()
+        #expect(s.model.thread?.posts.count == 40)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(s.controller.ranges.count == 30 && text.selectedRange().length == 3)
+        text.setSelectedRange(NSRange(location: 0, length: 0))
+        try await s.wait { s.controller.ranges.count == 40 }
+
+        // 手動の更新は、選んでいてもすぐ出す
+        text.setSelectedRange(NSRange(location: 0, length: 3))
+        try await arrive(s, 45)
+    }
+
+    @Test func 選択で反映を待っている返信へも通知から移る() async throws {
+        let (s, _) = try await screen(tree: true); defer { s.clean() }
+        let text = s.controller.text
+        text.setSelectedRange(NSRange(location: 0, length: 3))
+        await s.transport.set(datURL(viewA), dat(40))
+        s.now += 31
+        _ = await s.model.autoRefresh()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(s.controller.ranges.count == 30)
+        s.controller.jump(to: 40, in: viewA)
+        try await s.wait { s.controller.selectedPost == 40 }
+        #expect(s.controller.ranges.count == 40 && text.selectedRange().length == 0)
+    }
+
+    @Test func 組み直しを何十回続けても読んでいた位置がずれない() async throws {
+        let (s, _) = try await screen(tree: true); defer { s.clean() }
+        s.scroll(to: s.controller.top(of: 20)! - 5)
+        for count in 31...70 { try await arrive(s, count) }
+        #expect(abs(s.gap(20) - 5) < 0.3, "\(s.gap(20))")
+    }
+}
