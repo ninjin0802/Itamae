@@ -129,6 +129,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     /// 画面の先頭にあるレスと、画面の上端からのずれ
     private typealias Anchor = (number: Int, gap: CGFloat)
+    /// 画面に最後に置いた段落の、本文での位置と、上端、下端、1行目の上端
+    private var placed: [(at: Int, top: CGFloat, bottom: CGFloat, line: CGFloat)] = []
 
     private static let maxTextWidth: CGFloat = 640
     private static let inset = NSSize(width: 28, height: 22)
@@ -646,6 +648,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     private func replace(_ range: NSRange, with string: NSAttributedString) {
+        // 本文での位置がずれるので、次に画面へ置くまで使わない
+        placed = []
         text.textContentStorage!.performEditingTransaction {
             text.textStorage!.replaceCharacters(in: range, with: string)
         }
@@ -781,14 +785,24 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     private func topPost() -> Anchor? {
-        guard clip.bounds.minY > 0, let fragment = fragment(atY: clip.bounds.minY) else { return nil }
-        let at = offset(fragment.rangeInElement.location)
+        let y = clip.bounds.minY
+        guard y > 0 else { return nil }
+        // 画面はそのままで見積もりだけが変わることがあるので、今の配置ではなく、画面に置いたときの位置で探す
+        let at: Int, shown: CGFloat
+        if let found = placed.first(where: { $0.top <= y && y < $0.bottom }) {
+            (at, shown) = (found.at, found.line)
+        } else {
+            guard let fragment = fragment(atY: y) else { return nil }
+            at = offset(fragment.rangeInElement.location)
+            guard let line = lineTop(at) else { return nil }
+            shown = line
+        }
         // 境目の線が先頭なら、次のレスを基準にする
         let index = firstIndex { NSMaxRange($0) <= at }
-        guard index < order.count, case let number = order[index], let range = ranges[number], let shown = lineTop(at),
+        guard index < order.count, case let number = order[index], let range = ranges[number],
               let start = location(min(at, range.location)), let end = location(NSMaxRange(range)),
               let whole = NSTextRange(location: start, end: end) else { return nil }
-        let gap = shown - clip.bounds.minY
+        let gap = shown - y
         // 画面の上へ続くレスは見出しの配置が捨てられていることがあるので、配置し直して画面の行からの距離で測る
         layout.ensureLayout(for: whole)
         guard let top = top(of: number), let now = lineTop(at) else { return nil }
@@ -824,6 +838,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     // TextKit は後から画面の外の高さを見積もり直して文字を動かすので、画面に置いた断片から取り直す
     private func placeCards() {
         var found: [Card] = []
+        placed = []
         if !posts.isEmpty, let viewport = layout.textViewportLayoutController.viewportRange {
             let end = offset(viewport.endLocation), origin = text.textContainerOrigin.y
             // 画面の外へ続くレスは、角が見えない所まで伸ばす
@@ -831,14 +846,17 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             layout.enumerateTextLayoutFragments(from: viewport.location) { fragment in
                 let start = self.offset(fragment.rangeInElement.location)
                 guard start < end else { return false }
+                let frame = fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: origin)
+                if let line = fragment.textLineFragments.first {
+                    self.placed.append((start, frame.minY, frame.maxY, frame.minY + line.typographicBounds.minY))
+                }
                 let index = self.firstIndex { NSMaxRange($0) <= start }
                 guard index < self.order.count else { return false }
                 let number = self.order[index], range = self.ranges[number]!
                 let lines = fragment.textLineFragments.filter { $0.characterRange.length > 0 }
                 // 境目の線は、どのレスにも入らない
                 guard start >= range.location, let first = lines.first, let last = lines.last else { return true }
-                let y = fragment.layoutFragmentFrame.minY + origin
-                let top = y + first.typographicBounds.minY, bottom = y + last.typographicBounds.maxY
+                let top = frame.minY + first.typographicBounds.minY, bottom = frame.minY + last.typographicBounds.maxY
                 if found.last?.number == number {
                     let rect = found[found.count - 1].rect
                     found[found.count - 1].rect.size.height = bottom + cardPadding.height - rect.minY

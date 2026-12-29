@@ -14,9 +14,11 @@ extension NSColor {
     /// カード表示の地とカード。意味の名前に合う組がないので、ここだけで定義する
     static let postPage = dynamic(light: 0.945, dark: 0.11)
     static let postCard = dynamic(light: 1, dark: 0.17)
+    /// レスの上に重ねるガラスの色。低い欄の素のガラスは後ろをぼかさず、文字が重なって読めない
+    static let postGlass = dynamic(light: 1, dark: 0.17, alpha: 0.93)
 
-    private static func dynamic(light: CGFloat, dark: CGFloat) -> NSColor {
-        NSColor(name: nil) { NSColor(white: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light, alpha: 1) }
+    private static func dynamic(light: CGFloat, dark: CGFloat, alpha: CGFloat = 1) -> NSColor {
+        NSColor(name: nil) { NSColor(white: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light, alpha: alpha) }
     }
 }
 

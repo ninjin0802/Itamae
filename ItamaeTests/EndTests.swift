@@ -160,4 +160,37 @@ extension CardDrawTests {
             #expect(abs(gap()) < 2 && s.controller.isFollowing, "\(count): \(gap())")
         }
     }
+
+    @Test(arguments: [false, true], [0, 1, 2]) func 途中を読んでいて書き込み欄を開閉しても位置が変わらない(tree: Bool, shape: Int) async throws {
+        let s = shown(); defer { s.window.orderOut(nil); s.clean() }
+        let long = String(repeating: "長い本文を折り返させて、見積もりと実際の高さをずらします。", count: 12)
+        s.preferences.showsTree = tree
+        await s.transport.set(datURL(viewA), shape == 0 ? thread(1000) : dat(1000) { ($0 < 700) == (shape == 1) ? long : "本文\($0)" })
+        await s.transport.set(datURL(viewB), dat(2))
+        try await s.open(viewA, count: 1000)
+        s.model.markRead(upTo: 1000)
+        try await s.open(viewB, count: 2)
+        try await s.open(viewA, count: 1000)
+        try await settle(s)
+        func top() throws -> (Int, CGFloat) {
+            let card = try #require(s.controller.cards.first { $0.rect.minY >= s.y })
+            return (card.number, card.rect.minY - s.y)
+        }
+        s.controller.openCompose()
+        s.controller.composer.body.insertText("1\n2\n3\n4\n5", replacementRange: NSRange(location: 0, length: 0))
+        s.controller.closeCompose()
+        for _ in 0..<4 {
+            for _ in 0..<2 { wheel(s, 600); try await settle(s) }
+            for open in [true, false] {
+                let before = try top()
+                // 読み上げなどが本文の全体を調べると、画面はそのままで高さの見積もりだけが変わる
+                let layout = s.controller.text.textLayoutManager!
+                layout.ensureLayout(for: layout.documentRange)
+                if open { s.controller.openCompose() } else { s.controller.closeCompose() }
+                try await settle(s)
+                let after = try top()
+                #expect(before.0 == after.0 && abs(before.1 - after.1) < 1.5, "\(open): \(before) → \(after)")
+            }
+        }
+    }
 }

@@ -114,6 +114,7 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         let glass = NSGlassEffectView()
         glass.cornerRadius = 16
         glass.contentView = content
+        glass.backContent(content, radius: 16)
         view = glass
         content.translatesAutoresizingMaskIntoConstraints = false
         // 本文の欄の後ろに置き、クリックは本文の欄が受ける

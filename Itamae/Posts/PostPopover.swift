@@ -71,6 +71,7 @@ final class PostPopover: NSGlassEffectView {
         content.addSubview(body)
         content.addSubview(more)
         contentView = content
+        backContent(content, radius: 10)
         cornerRadius = 10
         frame.size = NSSize(width: width, height: fittingHeight)
     }
@@ -80,5 +81,18 @@ final class PostPopover: NSGlassEffectView {
     // 長いレスは下を切るので、上端をそろえる
     private final class FlippedView: NSView {
         override var isFlipped: Bool { true }
+    }
+}
+
+extension NSGlassEffectView {
+    /// 中身の下に地の色を敷く。`tintColor` は、アプリが後ろにあるとき灰色に沈む
+    func backContent(_ content: NSView, radius: CGFloat) {
+        let back = NSBox(frame: content.bounds)
+        back.boxType = .custom
+        back.borderWidth = 0
+        back.cornerRadius = radius
+        back.fillColor = .postGlass
+        back.autoresizingMask = [.width, .height]
+        content.addSubview(back, positioned: .below, relativeTo: nil)
     }
 }
