@@ -391,7 +391,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     /// 末尾を見ていて、選択もポップアップも入力もしていない
     private var isReadingEnd: Bool {
+        // 送信に成功した後は本文が空でフォーカスだけ残るので、自分のレスには付いていく
         let isTyping = (view.window?.firstResponder as? NSView)?.isDescendant(of: composer.view) == true
+            && (!composer.body.string.isEmpty || composer.isComposing)
         return clip.bounds.maxY >= text.frame.height - Self.inset.height
             && text.selectedRange().length == 0 && popover == nil && !(isComposeOpen && isTyping)
     }

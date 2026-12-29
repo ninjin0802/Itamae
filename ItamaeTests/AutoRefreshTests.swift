@@ -303,11 +303,22 @@ import Testing
 
         s.controller.openCompose()
         s.controller.view.layoutSubtreeIfNeeded()
+        s.controller.composer.body.string = "書きかけ"
         try await stays()
         s.controller.closeCompose()
         s.controller.view.layoutSubtreeIfNeeded()
         s.scroll(to: bottom(s))
         try await arrive(s, count + 2)
+        #expect(moved() == [bottom(s)])
+    }
+
+    @Test func 書き込み欄にフォーカスがあっても本文が空なら付いていく() async throws {
+        let (s, moved) = try await screen(); defer { s.clean() }
+        s.controller.openCompose()
+        s.controller.view.layoutSubtreeIfNeeded()
+        #expect(s.window.firstResponder === s.controller.composer.body)
+        s.scroll(to: bottom(s))
+        try await arrive(s)
         #expect(moved() == [bottom(s)])
     }
 

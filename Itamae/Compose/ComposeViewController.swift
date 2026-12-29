@@ -149,7 +149,7 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         refresh()
     }
 
-    private var isComposing: Bool {
+    var isComposing: Bool {
         body.hasMarkedText() || (view.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 
