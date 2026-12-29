@@ -50,6 +50,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let firstUnread: Int?
         let style: PostStyle
         let showsTree: Bool
+        let mine: Set<Int>
     }
 
     /// 画面の先頭にあるレスと、画面の上端からのずれ
@@ -78,6 +79,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     private var shownID: ThreadID?
     private var posts: [Post] = []
+    private var mine: Set<Int> = []
     private var style: PostStyle?
     private(set) var ranges: [Int: NSRange] = [:]
     /// 表示する順の番号。`ranges` の位置はこの順に並ぶ
@@ -225,7 +227,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
                                        lineSpacing: preferences.lineSpacing),
-                      showsTree: preferences.showsTree)
+                      showsTree: preferences.showsTree, mine: model.ownPosts)
             }) {
                 guard let self else { return }
                 notice.stringValue = state.notice ?? ""
@@ -299,6 +301,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             readTask?.cancel()
             closePopover()
             posts = []
+            mine = []
             ranges = [:]
             order = []
             indents = [:]
@@ -314,12 +317,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
         guard !state.posts.isEmpty, state.posts != posts || state.style != style || state.showsTree != isTree
+                || state.mine != mine
         else { return }
 
         let isFirst = posts.isEmpty
         // ツリーは途中に入るので、末尾に足すだけでは済まない
         let isAppend = !isFirst && !isTree && !state.showsTree && state.style == style
             && state.posts.starts(with: posts)
+            && state.mine.symmetricDifference(mine).allSatisfy { $0 > posts.count }
         // 末尾では高さの端数で位置がわずかにずれる
         let isUnmoved = openedAt.map { abs($0 - clip.bounds.minY) < 1 } ?? false
         let anchor = isFirst ? nil : topPost()
@@ -327,13 +332,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         closePopover()
         style = state.style
         isTree = state.showsTree
+        mine = state.mine
         // 線は、開いた時点か増えた時点の位置から動かさない
         if added { firstNew = state.firstUnread.flatMap { $0 > 1 ? $0 : nil } ?? firstNew }
 
         if isAppend {
             removeDivider()
             let start = text.textStorage!.length
-            let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style)
+            let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style, mine: mine)
             replace(NSRange(location: start, length: 0), with: rendered.text)
             ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
             order += state.posts[posts.count...].map(\.number)
@@ -377,12 +383,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                 indents[row.post.number] = PostRenderer.indent(depth: row.depth, width: width)
             }
             order = rows.map(\.post.number)
-            rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew) {
+            rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew,
+                                           mine: mine) {
                 bodies[$0.number]!
             }
         } else {
             order = posts.map(\.number)
-            rendered = PostRenderer.render(posts, style: style)
+            rendered = PostRenderer.render(posts, style: style, mine: mine)
         }
         replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
         ranges = rendered.ranges
@@ -554,6 +561,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             (isSelected ? .controlAccentColor : border).setStroke()
             path.lineWidth = width
             path.stroke()
+            if mine.contains(number) {
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: card, xRadius: 10, yRadius: 10).addClip()
+                NSColor.controlAccentColor.setFill()
+                NSRect(x: card.minX, y: card.minY, width: 3, height: card.height).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
     }
 
@@ -669,6 +683,31 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         return rects
     }
 
+    // MARK: - 右クリック
+
+    /// `point`（本文の座標）にカードがあるレス
+    private func post(at point: NSPoint) -> Int? {
+        let index = firstIndex { (lineBottom(NSMaxRange($0) - 1) ?? 0) + cardPadding.height < point.y }
+        guard index < order.count, cardRect(order[index])?.contains(point) == true else { return nil }
+        return order[index]
+    }
+
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        // 文字の位置は余白でも近くのレスになるので、クリックした点で決める
+        guard let number = post(at: view.convert(event.locationInWindow, from: nil)) else { return menu }
+        let item = NSMenuItem(title: model.ownPosts.contains(number) ? "自分のレスから外す" : "自分のレスにする",
+                              action: #selector(toggleOwn), keyEquivalent: "")
+        item.target = self
+        item.tag = number
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    @objc private func toggleOwn(_ sender: NSMenuItem) {
+        model.toggleOwn(sender.tag)
+    }
+
     // MARK: - リンクとポップアップ
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -715,7 +754,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         guard !found.isEmpty else { return }
         let line = view.convert(anchor, from: text)
         let area = view.convert(scroll.bounds, from: scroll)
-        let popover = PostPopover(posts: found, style: style, width: min(420, area.width - 16))
+        let popover = PostPopover(posts: found, style: style, mine: mine, width: min(420, area.width - 16))
         let below = line.minY - area.minY - 12, above = area.maxY - line.maxY - 12
         let wanted = min(popover.fittingHeight, area.height * 0.6)
         // 下に入らず、上のほうが広ければ上に出す。元の行は隠さない

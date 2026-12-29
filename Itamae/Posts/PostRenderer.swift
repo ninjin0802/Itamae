@@ -39,6 +39,7 @@ enum PostRenderer {
 
     /// `posts` は表示する順
     static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
+                       mine: Set<Int> = [],
                        body parse: (Post) -> [PostSegment] = { PostBody.parse($0.rawBody) }) -> RenderedThread {
         let size = style.fontSize
         let font = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
@@ -91,13 +92,12 @@ enum PostRenderer {
             number[.font] = NSFont.systemFont(ofSize: (size * 0.87).rounded(), weight: .bold)
             number[.foregroundColor] = NSColor.labelColor
             append("\(post.number)", number)
+            var tag = head
+            tag[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .semibold)
+            tag[.foregroundColor] = NSColor.controlAccentColor
+            if mine.contains(post.number) { append("　自分", tag) }
             append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　"), head)
-            if let newFrom, post.number >= newFrom {
-                var tag = head
-                tag[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .semibold)
-                tag[.foregroundColor] = NSColor.controlAccentColor
-                append("　新着", tag)
-            }
+            if let newFrom, post.number >= newFrom { append("　新着", tag) }
             append("\n", head)
             for segment in parse(post) {
                 switch segment {

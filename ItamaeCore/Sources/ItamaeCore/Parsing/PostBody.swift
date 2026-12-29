@@ -28,6 +28,12 @@ public enum PostBody {
         return HTMLText.plain(lines)
     }
 
+    /// 空白と改行を除いて、送った本文とレスの本文が同じか
+    public static func isSameText(_ message: String, _ rawBody: String) -> Bool {
+        func bare(_ string: String) -> [Unicode.Scalar] { string.unicodeScalars.filter { !$0.properties.isWhitespace } }
+        return bare(CP932.delivered(message)) == bare(plainText(rawBody))
+    }
+
     public static func parse(_ rawBody: String) -> [PostSegment] {
         let plain = plainText(rawBody)
         let scalars = plain.unicodeScalars

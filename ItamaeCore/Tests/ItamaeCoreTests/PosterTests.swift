@@ -6,7 +6,7 @@ import Testing
 import ItamaeCore
 
 private enum Reply: Sendable {
-    case page(String, status: Int = 200, url: String? = nil)
+    case page(String, status: Int = 200, url: String? = nil, headers: [String: String] = [:])
     case failure(URLError.Code)
 }
 
@@ -22,9 +22,9 @@ private actor FakeTransport: HTTPTransport {
         requests.append(request)
         switch replies.removeFirst() {
         case let .failure(code): throw URLError(code)
-        case let .page(html, status, url):
+        case let .page(html, status, url, headers):
             let url = url.map { URL(string: $0)! } ?? request.url!
-            return (CP932.encode(html), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            return (CP932.encode(html), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!)
         }
     }
 }
@@ -57,7 +57,7 @@ private func expectHeaders(_ request: URLRequest) {
 
 @Test func フォームを取ってから1回だけ送る() async throws {
     let transport = FakeTransport([threadPage(), success])
-    #expect(try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) == .success)
+    #expect(try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) == .success(number: nil))
     let requests = await transport.requests
     #expect(requests.map { $0.url!.absoluteString } == [
         "https://egg.5ch.io/test/read.cgi/soft/1768580567/l1", "https://egg.5ch.io/test/bbs.cgi",
@@ -109,7 +109,7 @@ private func expectHeaders(_ request: URLRequest) {
         return
     }
     #expect(await transport.posts.count == 1)
-    #expect(await poster(transport).confirm(form) == .success)
+    #expect(await poster(transport).confirm(form) == .success(number: nil))
     let posts = await transport.posts
     #expect(posts.count == 2)
     expectHeaders(posts[1])
@@ -144,8 +144,14 @@ private func expectHeaders(_ request: URLRequest) {
     <input type="hidden" name="key" value="1768580567"><input type="submit" name="submit" value="書き込む"></form>
     """)
     let transport = FakeTransport([page, success])
-    #expect(try await poster(transport).submit(draft, host: "mercury.bbspink.com", id: id) == .success)
+    #expect(try await poster(transport).submit(draft, host: "mercury.bbspink.com", id: id) == .success(number: nil))
     #expect(await transport.requests.map { $0.url!.absoluteString } == [
         "https://mercury.bbspink.com/test/read.cgi/soft/1768580567/l1", "https://mercury.bbspink.com/test/bbs.cgi",
     ])
+}
+
+@Test func 成功の応答のX_Resnumを番号にする() async throws {
+    let reply = Reply.page("<title>書きこみました。</title>", headers: ["x-resnum": "42"])
+    let transport = FakeTransport([threadPage(), reply])
+    #expect(try await poster(transport).submit(draft, host: "egg.5ch.io", id: id) == .success(number: 42))
 }

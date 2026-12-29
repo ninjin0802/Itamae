@@ -30,6 +30,13 @@ public enum CP932 {
         return result
     }
 
+    /// 送ると別の字になるもの（〜 など）を、相手に届く字にそろえる。CP932 にない字は `&#番号;` で届くのでそのまま
+    static func delivered(_ string: String) -> String {
+        string.unicodeScalars.map { scalar in
+            String(scalar).data(using: encoding).map(decode) ?? String(scalar)
+        }.joined()
+    }
+
     public static func encode(_ string: String) -> Data {
         var result = Data()
         for scalar in string.unicodeScalars {

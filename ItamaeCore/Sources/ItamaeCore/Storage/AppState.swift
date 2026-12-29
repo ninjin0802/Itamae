@@ -17,14 +17,18 @@ public struct ThreadRecord: Codable, Hashable, Sendable {
     public var count: Int
     public var readUpTo: Int
     public var openedAt: Date
+    /// 自分のレスの番号。前の版の state.json にないので optional にする
+    public var mine: Set<Int>?
 
-    public init(title: String, host: String, lastModified: String?, count: Int, readUpTo: Int, openedAt: Date) {
+    public init(title: String, host: String, lastModified: String?, count: Int, readUpTo: Int, openedAt: Date,
+                mine: Set<Int>? = nil) {
         self.title = title
         self.host = host
         self.lastModified = lastModified
         self.count = count
         self.readUpTo = readUpTo
         self.openedAt = openedAt
+        self.mine = mine
     }
 }
 

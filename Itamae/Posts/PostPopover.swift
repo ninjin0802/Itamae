@@ -9,14 +9,16 @@ final class PostPopover: NSGlassEffectView {
     let label = NSTextField(wrappingLabelWithString: "")
     /// 長いレスを切っても見えるように、本文とは別に下へ置く
     let more = NSTextField(labelWithString: "")
+    /// 自分のレスの左に引く帯
+    private(set) var bars: [NSBox] = []
     /// 全部を出すのに要る大きさ
     private(set) var fittingHeight: CGFloat = 0
 
     /// `posts` は実際にあるレスだけ
-    init(posts: [Post], style: PostStyle, width: CGFloat) {
+    init(posts: [Post], style: PostStyle, mine: Set<Int>, width: CGFloat) {
         super.init(frame: .zero)
-        let text = NSMutableAttributedString(
-            attributedString: PostRenderer.render(Array(posts.prefix(Self.limit)), style: style).text)
+        let rendered = PostRenderer.render(Array(posts.prefix(Self.limit)), style: style, mine: mine)
+        let text = NSMutableAttributedString(attributedString: rendered.text)
         let all = NSRange(location: 0, length: text.length)
         text.removeAttribute(.link, range: all)
         // 浮かせる小さな枠では、レスの間を本文より詰める
@@ -33,7 +35,18 @@ final class PostPopover: NSGlassEffectView {
         more.textColor = .secondaryLabelColor
 
         let textWidth = width - Self.inset.width * 2
-        let height = ceil(label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 100_000)).height)
+        func measure() -> CGFloat {
+            ceil(label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 100_000)).height)
+        }
+        // 帯の位置は、レスの手前までと終わりまでの高さを測って決める
+        let spans = rendered.ranges.filter { mine.contains($0.key) }.map(\.value).map { range in
+            label.attributedStringValue = text.attributedSubstring(from: NSRange(location: 0, length: max(0, range.location - 1)))
+            let top = range.location == 0 ? 0 : measure() + 8
+            label.attributedStringValue = text.attributedSubstring(from: NSRange(location: 0, length: NSMaxRange(range) - 1))
+            return (top: top, bottom: measure())
+        }
+        label.attributedStringValue = text
+        let height = measure()
         label.frame = NSRect(x: Self.inset.width, y: Self.inset.height, width: textWidth, height: height)
         let footer = more.stringValue.isEmpty ? 0 : more.intrinsicContentSize.height + 6
         fittingHeight = height + footer + Self.inset.height * 2
@@ -43,6 +56,14 @@ final class PostPopover: NSGlassEffectView {
         body.clipsToBounds = true
         body.autoresizingMask = .height
         body.addSubview(label)
+        bars = spans.map { span in
+            let bar = NSBox(frame: NSRect(x: 4, y: label.frame.minY + span.top, width: 3, height: span.bottom - span.top))
+            bar.boxType = .custom
+            bar.borderWidth = 0
+            bar.fillColor = .controlAccentColor
+            body.addSubview(bar)
+            return bar
+        }
         more.frame = NSRect(x: Self.inset.width, y: Self.inset.height, width: textWidth,
                             height: more.intrinsicContentSize.height)
         more.isHidden = footer == 0

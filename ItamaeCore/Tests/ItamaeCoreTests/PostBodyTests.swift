@@ -79,3 +79,21 @@ func URLの後ろの記号は含めない(tail: String) {
         #expect(PostBody.parse(text) == [.link(url(text), label: text)])
     }
 }
+
+@Test(arguments: [
+    ("本文", " 本文 "),
+    ("1行目\n2行目\r\n3 行目", " 1行目 <br> 2行目 <br> 3行目 "),
+    ("　全角　空白\t", " 全角空白 "),
+    ("絵文字😀", " 絵文字&#128512; "),
+    (">>1 <b> & \"", " <a href=\"../test/read.cgi/soft/1/1\">&gt;&gt;1</a> &lt;b&gt; &amp; &quot; "),
+    ("https://example.com/x)", " https://example.com/x) "),
+    // CP932 で往復すると別の字になるもの
+    ("〜¥", " \(CP932.decode(CP932.encode("〜¥"))) "),
+]) func 送った本文とレスの本文が同じ(message: String, raw: String) {
+    #expect(PostBody.isSameText(message, raw))
+}
+
+@Test func 違う本文は同じにしない() {
+    #expect(!PostBody.isSameText("本文", " 本文です "))
+    #expect(!PostBody.isSameText("本文です", " 本文 "))
+}

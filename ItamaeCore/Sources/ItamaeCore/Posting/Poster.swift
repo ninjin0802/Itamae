@@ -68,7 +68,8 @@ public struct Poster: Sendable {
         guard let (data, response) = try? await transport.send(request), data.count <= FiveChClient.limit,
               let url = response.url, isAllowedHost(url.host() ?? "")
         else { return .unknown }
-        return PostResponse.parse(data, status: response.statusCode, pageURL: url)
+        return PostResponse.parse(data, status: response.statusCode, pageURL: url,
+                                  resnum: response.value(forHTTPHeaderField: "X-Resnum"))
     }
 
     private func request(_ url: URL, referer: URL) -> URLRequest {

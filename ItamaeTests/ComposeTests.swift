@@ -30,13 +30,15 @@ private actor Server: HTTPTransport {
     private var held: Set<String> = []
     private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
     private(set) var requests: [URLRequest] = []
-    private var missing: Set<String> = []
+    private var statuses: [String: Int] = [:]
+    private var headers: [String: [String: String]] = [:]
 
     var posts: [URLRequest] { requests.filter { $0.httpMethod == "POST" } }
     var datCount: Int { requests.count { $0.url!.path.hasSuffix(".dat") } }
 
     func set(_ url: String, _ body: String) { bodies[url] = body }
-    func set404(_ url: String) { missing.insert(url) }
+    func setStatus(_ url: String, _ status: Int) { statuses[url] = status }
+    func setHeaders(_ url: String, _ values: [String: String]) { headers[url] = values }
     func hold(_ url: String) { held.insert(url) }
     func release(_ url: String) {
         held.remove(url)
@@ -51,7 +53,8 @@ private actor Server: HTTPTransport {
         requests.append(request)
         if held.contains(url) { await withCheckedContinuation { waiting[url] = $0 } }
         guard let body = bodies[url] else { throw URLError(.notConnectedToInternet) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: missing.contains(url) ? 404 : 200, httpVersion: nil, headerFields: [:])!
+        let response = HTTPURLResponse(url: request.url!, statusCode: statuses[url] ?? 200, httpVersion: nil,
+                                       headerFields: headers[url] ?? [:])!
         return (CP932.encode(body), response)
     }
 }
@@ -416,7 +419,7 @@ private actor Server: HTTPTransport {
         let c = Column(); defer { c.clean() }
         try await c.open()
         c.type("本文")
-        await c.f.server.set404(datURL(a))
+        await c.f.server.setStatus(datURL(a), 404)
         c.f.now += 11
         await c.f.model.refresh()
         try await c.wait { c.composer.status.string == "このスレは過去ログになったため、書き込めません" }
@@ -474,5 +477,182 @@ private actor Server: HTTPTransport {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, characters: characters,
                                       charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+}
+
+@MainActor struct OwnPostTests {
+    private func thread(_ bodies: [String]) -> String {
+        bodies.map { "name<><>date<> \($0) <>題\n" }.joined()
+    }
+
+    /// 1 レスのスレを開き、送った後に `after` が足されるようにする
+    private func fixture(adding after: [String] = [], message: String = "本文") async -> Fixture {
+        let f = Fixture()
+        await f.open()
+        f.write(message)
+        await f.server.set(datURL(a), thread(["1"] + after))
+        f.now += 11
+        return f
+    }
+
+    private func refresh(_ f: Fixture, _ bodies: [String]) async {
+        await f.server.set(datURL(a), thread(bodies))
+        f.now += 11
+        await f.model.refresh()
+    }
+
+    private func saved(_ f: Fixture) throws -> Set<Int>? {
+        try StateStore(directory: f.folder).load().threads[a.storageKey]?.mine
+    }
+
+    @Test func 応答の番号を印にしてすぐ保存する() async throws {
+        // 同じ文の他人のレスがあっても、番号のほうを使う
+        let f = await fixture(adding: ["本文", "本文"]); defer { f.clean() }
+        await f.server.setHeaders(postURL, ["X-Resnum": "3"])
+        await f.model.submitDraft()
+        #expect(f.model.ownPosts == [3])
+        #expect(try saved(f) == [3])
+    }
+
+    @Test func レスが届く前でも番号を保存し更新しても消さない() async throws {
+        let f = await fixture(); defer { f.clean() }
+        await f.server.setHeaders(postURL, ["X-Resnum": "9"])
+        await f.model.submitDraft()
+        #expect(try saved(f) == [9])
+        await refresh(f, ["1", "2", "3"])
+        f.model.flush()
+        #expect(f.model.ownPosts == [9])
+        #expect(try saved(f) == [9])
+    }
+
+    @Test(arguments: ["1", "0", "x"]) func 使えない番号なら本文で探す(header: String) async throws {
+        let f = await fixture(adding: ["本文"]); defer { f.clean() }
+        await f.server.setHeaders(postURL, ["X-Resnum": header])
+        await f.model.submitDraft()
+        #expect(f.model.ownPosts == [2])
+    }
+
+    @Test func 番号がなければ送る前より後の一致が1つのときだけ付ける() async throws {
+        // 送る前からある同じ本文（1番）は候補にしない
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        await refresh(f, ["本文"])
+        f.write("本文")
+        await f.server.set(datURL(a), thread(["本文", "他", "本 文"]))
+        f.now += 11
+        await f.model.submitDraft()
+        #expect(f.model.ownPosts == [3])
+        #expect(try saved(f) == [3])
+    }
+
+    @Test func 一致が2つなら付けずに探すのもやめる() async {
+        let f = await fixture(adding: ["本文", "本文"]); defer { f.clean() }
+        await f.model.submitDraft()
+        #expect(f.model.ownPosts == [])
+        await refresh(f, ["1", "本文"])
+        #expect(f.model.ownPosts == [])
+    }
+
+    @Test func 送った後の取得でも見つからなければ探すのをやめる() async {
+        let f = await fixture(adding: ["他"]); defer { f.clean() }
+        await f.model.submitDraft()
+        await refresh(f, ["1", "他", "本文"])
+        #expect(f.model.ownPosts == [])
+    }
+
+    @Test func CP932にない字も戻した後の字で比べる() async {
+        let f = await fixture(adding: ["絵文字&#128512;"], message: "絵文字😀"); defer { f.clean() }
+        await f.model.submitDraft()
+        #expect(f.model.ownPosts == [2])
+    }
+
+    @Test func 分からないときは次に届いたログから探す() async throws {
+        let f = await fixture(); defer { f.clean() }
+        await f.server.set(postURL, "<title>?</title>")
+        await f.model.submitDraft()
+        #expect(f.model.posting == .unknown && f.model.ownPosts == [])
+        await refresh(f, ["1", "本文"])
+        #expect(f.model.ownPosts == [2])
+        #expect(try saved(f) == [2])
+    }
+
+    @Test func 失敗とやめるでは探さない() async {
+        let f = await fixture(); defer { f.clean() }
+        await f.server.set(postURL, failure)
+        await f.model.submitDraft()
+        await refresh(f, ["1", "本文"])
+        #expect(f.model.ownPosts == [])
+
+        await f.server.set(postURL, confirmPage(a))
+        await f.model.submitDraft()
+        f.model.cancelPost()
+        await refresh(f, ["1", "本文", "本文"])
+        #expect(f.model.ownPosts == [])
+    }
+
+    @Test func 確認画面を経ても送る直前の番号から探す() async {
+        let f = await fixture(); defer { f.clean() }
+        await f.server.set(postURL, confirmPage(a))
+        await f.model.submitDraft()
+        // 確認を読んでいる間に届いた同じ本文は、他人のもの
+        await refresh(f, ["1", "本文"])
+        await f.server.set(postURL, success)
+        await f.server.set(datURL(a), thread(["1", "本文", "本文"]))
+        f.now += 11
+        await f.model.confirmPost()
+        #expect(f.model.ownPosts == [3])
+    }
+
+    @Test func 送信中に始まった取得で見つからなくても探し続ける() async {
+        let f = await fixture(); defer { f.clean() }
+        await f.server.hold(datURL(a))
+        let load = Task { await f.model.refresh() }
+        await f.server.waitFor(datURL(a))
+        // 更新中なので、送った後の取得は始まらない
+        await f.model.submitDraft()
+        await f.server.release(datURL(a))
+        await load.value
+        await refresh(f, ["1", "本文"])
+        #expect(f.model.ownPosts == [2])
+    }
+
+    @Test func 送信中の取得で届いていれば変化なしの応答でも見つける() async {
+        let f = await fixture(adding: ["本文"]); defer { f.clean() }
+        await f.server.hold(postURL)
+        let task = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        await f.model.refresh()
+        await f.server.setStatus(datURL(a), 304)
+        await f.server.release(postURL)
+        await task.value
+        #expect(f.model.ownPosts == [2])
+    }
+
+    @Test func 別のスレへ移っても番号を別のスレに付けない() async throws {
+        let f = await fixture(); defer { f.clean() }
+        await f.server.setHeaders(postURL, ["X-Resnum": "2"])
+        await f.server.hold(postURL)
+        let task = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        await f.model.open(b, host: listHost)
+        await f.server.release(postURL)
+        await task.value
+        #expect(f.model.ownPosts == [])
+        #expect(try StateStore(directory: f.folder).load().threads[b.storageKey]?.mine == nil)
+        #expect(try saved(f) == [2])
+    }
+
+    @Test func 手で付け外しでき開き直しても残る() async throws {
+        let f = await fixture(); defer { f.clean() }
+        f.model.toggleOwn(1)
+        f.model.flush()
+        let next = AppModel(directory: f.folder, transport: f.server, preferences: f.preferences, version: "0.1.0",
+                            now: { f.now })
+        await next.open(a, host: listHost)
+        #expect(next.ownPosts == [1])
+        next.toggleOwn(1)
+        next.flush()
+        #expect(next.ownPosts == [])
+        #expect(try saved(f) == [])
     }
 }

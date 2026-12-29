@@ -143,3 +143,16 @@ func 壊れていたら控えに移す(json: String) throws {
         #expect(try store.load() == state)
     }
 }
+
+@Test func 自分のレスの項目がない前の形式をそのまま読む() throws {
+    try withFolder { folder, store in
+        let json = #"{"schemaVersion":1,"favorites":[],"drafts":{},"threads":{"soft/1768580567":{"title":"題","host":"egg.5ch.io","count":10,"readUpTo":3,"openedAt":0}}}"#
+        try Data(json.utf8).write(to: folder.appending(path: "state.json"))
+        var state = try store.load()
+        #expect(state.threads[id.storageKey]?.readUpTo == 3 && state.threads[id.storageKey]?.mine == nil)
+        state.threads[id.storageKey]?.mine = [2, 5]
+        try store.save(state)
+        #expect(try store.load() == state)
+        #expect(try names(folder) == ["state.json"])
+    }
+}

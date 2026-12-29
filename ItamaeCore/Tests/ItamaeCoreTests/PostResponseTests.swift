@@ -17,7 +17,7 @@ private func parse(_ html: String, status: Int = 200) -> PostOutcome {
 @Test(arguments: [
     html(title: "書きこみました。"), html(mark: "true"), html(title: "書きこみました。", mark: "true"),
 ]) func 成功(page: String) {
-    #expect(parse(page) == .success)
+    #expect(parse(page) == .success(number: nil))
 }
 
 @Test(arguments: [html(title: "■ 書き込み確認 ■", body: "確認<br>\n" + confirmForm), html(mark: "cookie", body: "確認<br>\n" + confirmForm)])
@@ -65,4 +65,16 @@ func 失敗はタグを除いた文を返す(page: String, status: Int) {
 @Test(arguments: [500, 503]) func サーバーの不調は不明(status: Int) {
     #expect(parse(html(title: "書きこみました。"), status: status) == .unknown)
     #expect(parse(html(title: "ＥＲＲＯＲ"), status: status) == .unknown)
+}
+
+@Test(arguments: [("123", 123), ("1", 1), ("0", nil), ("-1", nil), ("1.5", nil), ("abc", nil), ("", nil),
+                  ("99999999999999999999", nil)] as [(String, Int?)])
+func 成功の番号は正の整数だけを読む(header: String, number: Int?) {
+    let data = CP932.encode(html(title: "書きこみました。"))
+    #expect(PostResponse.parse(data, status: 200, pageURL: url, resnum: header) == .success(number: number))
+}
+
+@Test func 成功でなければ番号を読まない() {
+    let data = CP932.encode(html(title: "ＥＲＲＯＲ！", body: "x"))
+    #expect(PostResponse.parse(data, status: 200, pageURL: url, resnum: "5") == .failure(message: "x"))
 }
