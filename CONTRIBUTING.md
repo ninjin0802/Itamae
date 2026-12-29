@@ -18,6 +18,8 @@ xcodebuild build -project Itamae.xcodeproj -scheme Itamae -configuration Release
 docker compose run --rm dev swift test --package-path ItamaeCore
 ```
 
-配布用の dmg は `scripts/release.sh` で作ります。コミットしていない変更がなく、`HEAD` に `Config/Version.xcconfig` の番号と同じタグ（例: `v0.1.0`）があるときだけ作れます。
+紹介サイトは `sh scripts/site.sh` で `_site/` を作り、`_site/index.html` を開いて確かめます。
+
+公開する版は、`v*` のタグを push すると GitHub Actions がビルドして Release の下書きを作ります。手元で確かめる dmg は `scripts/release.sh` で作ります。コミットしていない変更がなく、`HEAD` に `Config/Version.xcconfig` の番号と同じタグ（例: `v0.1.0`）があるときだけ作れます。
 
 仕様は [docs/specs/SPEC.md](docs/specs/SPEC.md) にあります。
