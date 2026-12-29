@@ -128,6 +128,7 @@ enum PostingState: Equatable {
     @ObservationIgnored var saveDelay = Duration.seconds(1)
     @ObservationIgnored private var unsaved = false
     @ObservationIgnored private var canSave = true
+    @ObservationIgnored private var isDiscarded = false
     /// この起動で取り直した板のスレ一覧にあった番号
     private var boardLists: [String: (at: Date, keys: Set<String>)] = [:]
 
@@ -727,6 +728,14 @@ enum PostingState: Equatable {
         if selection == .saved { listed = [] }
     }
 
+    /// 削除の後に、保存データを作り直さない
+    func discard() {
+        isDiscarded = true
+        canSave = false
+        saveTask?.cancel()
+        saveTask = nil
+    }
+
     func flush() {
         saveTask?.cancel()
         saveTask = nil
@@ -851,7 +860,7 @@ enum PostingState: Equatable {
                 let log = await Self.parse(dat.data)
                 var lastModified = dat.lastModified
                 do {
-                    try logs.save(dat.data, for: id)
+                    if !isDiscarded { try logs.save(dat.data, for: id) }
                 } catch {
                     // ログがないのに日時だけ覚えると、次の取得で続きが欠ける
                     lastModified = nil
@@ -966,6 +975,7 @@ enum PostingState: Equatable {
     }
 
     private func saveCache(_ data: Data, _ path: String) {
+        guard !isDiscarded else { return }
         let file = directory.appending(path: "cache/\(path)")
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
