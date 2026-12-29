@@ -6,6 +6,7 @@ import ItamaeCore
     private var mainWindow: MainWindowController?
     private var preferences: Preferences?
     private var settingsWindow: SettingsWindowController?
+    private lazy var creditsWindow = CreditsWindowController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -47,6 +48,10 @@ import ItamaeCore
         window.showWindow(nil)
     }
 
+    @objc func openAbout(_ sender: Any?) {
+        creditsWindow.showWindow(nil)
+    }
+
     // xib を使わないので、Mac 標準のキー（⌘Q ⌘W ⌘C ⌘A など）もここで用意する
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
@@ -59,6 +64,8 @@ import ItamaeCore
             NSMenuItem(title: title, action: action, keyEquivalent: key)
         }
         add("いたまえ", [
+            item("いたまえについて", #selector(openAbout(_:)), ""),
+            .separator(),
             item("設定…", #selector(openSettings(_:)), ","),
             .separator(),
             item("いたまえを隠す", #selector(NSApplication.hide(_:)), "h"),

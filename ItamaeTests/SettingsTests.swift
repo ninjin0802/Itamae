@@ -149,4 +149,23 @@ import Testing
         c.deleteCookies.performClick(nil)
         #expect(cookies.cookies?.isEmpty == true)
     }
+
+    @Test func クレジットの文字列() {
+        let c = CreditsWindowController()
+        func strings(_ view: NSView) -> [String] {
+            let own = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title
+            return (own.map { [$0] } ?? []) + view.subviews.flatMap(strings)
+        }
+        let all = strings(c.window!.contentView!).joined(separator: "\n")
+        for text in [AppInfo.displayVersion, "いたまえ", "MIT License", "Copyright (c) 2026 ninjin",
+                     "5ちゃんねる公式のアプリではありません"] {
+            #expect(all.contains(text), "\(text)")
+        }
+
+        var opened: [String] = []
+        c.openURL = { opened.append($0.absoluteString) }
+        c.source.performClick(nil)
+        c.issues.performClick(nil)
+        #expect(opened == ["https://github.com/ninjin0802/Itamae", "https://github.com/ninjin0802/Itamae/issues"])
+    }
 }
