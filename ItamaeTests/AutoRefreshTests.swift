@@ -238,9 +238,10 @@ import Testing
         s.preferences.showsTree = tree
         var moved: [CGFloat] = []
         s.controller.reducesMotion = { false }
-        s.controller.animate = { scroll, y in
+        s.controller.animate = { scroll, y, done in
             moved.append(y)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            done()
         }
         await s.transport.set(datURL(viewA), dat(count))
         try await s.open(viewA, count: count)

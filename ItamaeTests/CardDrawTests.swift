@@ -4,8 +4,8 @@ import Testing
 @testable import Itamae
 
 /// 画面の外に置いて、描画と画面の配置が実際に回るウインドウで確かめる
-@MainActor @Suite(.serialized) struct CardDrawTests {
-    private func shown() -> Screen {
+@MainActor @Suite struct CardDrawTests {
+    func shown() -> Screen {
         let s = Screen()
         s.window.styleMask = [.borderless]
         s.window.setFrame(NSRect(x: -30000, y: -30000, width: 640, height: 800), display: false)
@@ -16,8 +16,9 @@ import Testing
     }
 
     /// 長さのまちまちなレス。見積もりの高さが実際と大きくずれる
-    private func thread(_ count: Int) -> String {
+    func thread(_ count: Int, first: String = "本文1") -> String {
         dat(count) { number in
+            if number == 1 { return first }
             let long = String(repeating: "長い本文を折り返させて、見積もりと実際の高さをずらします。", count: number * 7 % 11 + 1)
             return number % 9 == 0 ? Array(repeating: long, count: 6).joined(separator: " <br> ")
                 : number % 3 == 0 ? "&gt;&gt;\(number - 1) \(long)" : "本文\(number)"
@@ -25,7 +26,7 @@ import Testing
     }
 
     /// 画面に出ているレイヤーをそのまま写し、文字のある行と、そのうちカードの外（地の色）の行を数える
-    private func rows(_ s: Screen) -> (stray: Int, text: Int) {
+    func rows(_ s: Screen) -> (stray: Int, text: Int) {
         let view = s.controller.scroll.contentView
         let width = Int(view.bounds.width), height = Int(view.bounds.height)
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
@@ -53,13 +54,13 @@ import Testing
         return (stray, text)
     }
 
-    private func wheel(_ s: Screen, _ delta: Int32) {
+    func wheel(_ s: Screen, _ delta: Int32) {
         let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)!
         s.controller.scroll.scrollWheel(with: NSEvent(cgEvent: event)!)
     }
 
     private func expectAligned(_ s: Screen, _ tag: String) async throws {
-        try await Task.sleep(for: .milliseconds(200))
+        try await settle(s)
         let found = rows(s)
         #expect(found.stray == 0 && found.text > 0, "\(tag) y=\(s.y) \(found)")
     }
@@ -74,7 +75,7 @@ import Testing
         try await expectAligned(s, "開いた直後")
         for _ in 0..<50 {
             wheel(s, -101)
-            try await Task.sleep(for: .milliseconds(16))
+            try await Task.sleep(for: .milliseconds(2))
         }
         try await expectAligned(s, "大きく送った後")
         for step in 0..<12 {
