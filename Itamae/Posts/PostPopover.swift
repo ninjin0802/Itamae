@@ -60,7 +60,7 @@ final class PostPopover: NSGlassEffectView {
             let bar = NSBox(frame: NSRect(x: 4, y: label.frame.minY + span.top, width: 3, height: span.bottom - span.top))
             bar.boxType = .custom
             bar.borderWidth = 0
-            bar.fillColor = .controlAccentColor
+            bar.fillColor = style.accentColor
             body.addSubview(bar)
             return bar
         }

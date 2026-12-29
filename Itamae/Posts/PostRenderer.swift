@@ -24,6 +24,8 @@ struct PostStyle: Equatable, Sendable {
     let fontName: String?
     let fontSize: Double
     let lineSpacing: Preferences.LineSpacing
+    var accent: String? = nil
+    var accentColor: NSColor { .accent(accent) }
 }
 
 struct RenderedThread {
@@ -70,7 +72,7 @@ enum PostRenderer {
             attributes[key] = value
             // 標準の属性も付けると、指の形のカーソル、クリック、VoiceOver のリンクが使える
             attributes[.link] = target
-            attributes[.foregroundColor] = NSColor.controlAccentColor
+            attributes[.foregroundColor] = style.accentColor
             append(label, attributes)
         }
         func indented(_ attributes: [NSAttributedString.Key: Any], _ indent: CGFloat) -> [NSAttributedString.Key: Any] {
@@ -94,7 +96,7 @@ enum PostRenderer {
             append("\(post.number)", number)
             var tag = head
             tag[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .semibold)
-            tag[.foregroundColor] = NSColor.controlAccentColor
+            tag[.foregroundColor] = style.accentColor
             if mine.contains(post.number) { append("　自分", tag) }
             append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　"), head)
             if let newFrom, post.number >= newFrom { append("　新着", tag) }
@@ -120,7 +122,7 @@ enum PostRenderer {
         paragraph.paragraphSpacingBefore = 34
         return NSAttributedString(string: "ここから新着\n", attributes: [
             .font: NSFont.systemFont(ofSize: (style.fontSize * 0.75).rounded(), weight: .semibold),
-            .foregroundColor: NSColor.controlAccentColor, .paragraphStyle: paragraph, .postDivider: true,
+            .foregroundColor: style.accentColor, .paragraphStyle: paragraph, .postDivider: true,
         ])
     }
 }

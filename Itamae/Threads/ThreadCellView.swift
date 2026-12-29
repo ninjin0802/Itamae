@@ -17,6 +17,7 @@ final class ThreadCellView: NSTableCellView {
     let detail = NSTextField(labelWithString: "")
     private var gap: NSLayoutConstraint!
     private var spoken = ""
+    private var accent: String?
 
     init() {
         super.init(frame: .zero)
@@ -52,7 +53,8 @@ final class ThreadCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("xib は使わない") }
 
-    func show(_ row: ThreadRow, compact: Bool) {
+    func show(_ row: ThreadRow, compact: Bool, accent: String? = nil) {
+        self.accent = accent
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
         style.lineBreakMode = compact ? .byTruncatingTail : .byWordWrapping
@@ -78,7 +80,7 @@ final class ThreadCellView: NSTableCellView {
         text.addAttribute(.foregroundColor, value: isSelected ? NSColor.alternateSelectedControlTextColor : .labelColor,
                           range: NSRange(location: 0, length: text.length))
         title.attributedStringValue = text
-        badge.textColor = isSelected ? .alternateSelectedControlTextColor : .controlAccentColor
+        badge.textColor = isSelected ? .alternateSelectedControlTextColor : .accent(accent)
     }
 
     override func accessibilityLabel() -> String? { spoken }

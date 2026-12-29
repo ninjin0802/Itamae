@@ -17,7 +17,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     private static let treeReason = "ツリー表示では新着が途中に入るため、自動スクロールは使えません"
 
-    private static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
+    static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
 
     private let model: AppModel
     private let preferences: Preferences
