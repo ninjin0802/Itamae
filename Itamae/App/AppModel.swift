@@ -400,11 +400,15 @@ enum PostingState: Equatable {
         await selectTab((tabIndex + step + tabs.count) % tabs.count)
     }
 
-    /// 最後の1つは閉じない（⌘W はウインドウを閉じる）
+    /// 最後の1つを閉じると、何も開いていない状態になる（⌘W は呼ばずにウインドウを閉じる）
     func closeTab(_ index: Int) async {
-        guard tabs.count > 1, tabs.indices.contains(index) else { return }
+        guard tabs.indices.contains(index) else { return }
         let wasShown = index == tabIndex
         positions[tabs.remove(at: index).key] = nil
+        if tabs.isEmpty {
+            (notice, thread) = (nil, nil)
+            return saveTabs()
+        }
         if index < tabIndex || tabIndex == tabs.count { tabIndex -= 1 }
         guard wasShown else { return saveTabs() }
         // 右隣があれば右隣、なければ左隣

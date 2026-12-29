@@ -71,9 +71,10 @@ extension ToolbarTests {
         #expect(m.ids == [viewA, viewC] && m.shown == viewC)
         await m.model.closeTab(0)
         #expect(m.ids == [viewC] && m.model.tabIndex == 0 && m.shown == viewC)
-        // 最後の1つは閉じない
+        // 最後の1つを閉じると、何も開いていない状態になる
         await m.model.closeTab(0)
-        #expect(m.ids == [viewC])
+        #expect(m.ids.isEmpty && m.shown == nil && !m.model.canGo(-1))
+        await m.model.open(viewC, host: host)
         await m.model.open(viewA, host: host, newTab: true)
         m.model.moveTab(from: 1, to: 0)
         #expect(m.ids == [viewA, viewC] && m.model.tabIndex == 0 && m.shown == viewA)
@@ -146,10 +147,11 @@ extension ToolbarTests {
         #expect(await transport.requests == [datURL(viewA)])
     }
 
-    @Test func タブの列は2つ以上で出て選ぶ閉じるドラッグができる() async throws {
+    @Test func タブの列は1つでも出て選ぶ閉じるドラッグができる() async throws {
         let m = Main(); defer { m.clean() }
-        try await m.show(viewA, 3)
         #expect(m.bar.isHidden)
+        try await m.show(viewA, 3)
+        try await m.wait { !m.bar.isHidden && m.bar.items.count == 1 }
         try await m.show(viewB, 2, newTab: true)
         try await m.wait { !m.bar.isHidden && m.bar.items.count == 2 }
         #expect(m.bar.items.map(\.title) == ["題", "題"] && m.bar.items.map(\.isSelected) == [false, true])
@@ -174,7 +176,56 @@ extension ToolbarTests {
         Attachment.record(try #require(bitmap.representation(using: .png, properties: [:])), named: "tabs.png")
 
         m.bar.items[0].close.performClick(nil)
-        try await m.wait { m.ids == [viewA] && m.bar.isHidden }
+        try await m.wait { m.ids == [viewA] && !m.bar.isHidden && m.bar.items.count == 1 }
+    }
+
+    @Test func 右端の足すボタンは新しいタブと同じ決まりで足し多くても見えている() async throws {
+        let m = Main(); defer { m.clean() }
+        let add = m.bar.add
+        #expect(add.accessibilityLabel() == "新しいタブ" && add.toolTip?.contains("⌘T") == true)
+        try await m.show(viewA, 3)
+        try await m.wait { !m.bar.isHidden }
+        add.performClick(nil)
+        add.performClick(nil)
+        #expect(m.ids == [viewA, nil] && m.model.tabIndex == 1)
+        for index in 0..<19 {
+            await m.model.open(ThreadID(board: "soft", key: "\(1700000100 + index)")!, host: host, newTab: true)
+        }
+        try await m.wait { m.bar.items.count == 20 }
+        m.layout()
+        let frame = add.convert(add.bounds, to: m.bar)
+        #expect(!add.isHidden && frame.width > 0 && m.bar.bounds.contains(frame), "\(frame) \(m.bar.bounds)")
+        add.performClick(nil)
+        #expect(m.model.tabs.count == 20 && m.model.notice == "タブは 20 個までです。どれかを閉じてから開いてください")
+    }
+
+    @Test(arguments: [false, true]) func 最後のタブを閉じても下書きと変換中の文字は残る(marked: Bool) async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        try await m.wait { m.bar.items.count == 1 }
+        m.posts.openCompose()
+        let body = m.posts.composer.body
+        body.insertText("下書き", replacementRange: NSRange(location: 0, length: 0))
+        if marked {
+            body.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0),
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        m.bar.items[0].close.performClick(nil)
+        try await m.wait { m.ids.isEmpty && m.shown == nil && !m.posts.isComposeOpen && m.bar.isHidden }
+        try await m.wait { m.posts.ranges.isEmpty }
+        #expect(m.model.draft(for: viewA).message == (marked ? "下書きへんかん" : "下書き"))
+    }
+
+    @Test func 取得中に最後のタブを閉じたら応答が届いても開かない() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.transport.set(datURL(viewA), dat(3))
+        await m.transport.hold(datURL(viewA))
+        let task = Task { await m.model.open(viewA, host: host) }
+        await m.transport.waitFor(datURL(viewA))
+        await m.model.closeTab(0)
+        await m.transport.release(datURL(viewA))
+        await task.value
+        #expect(m.ids.isEmpty && m.shown == nil && !m.model.isLoading)
     }
 
     @Test func 閉じるキーはタブが2つ以上ならタブを閉じる() async throws {
