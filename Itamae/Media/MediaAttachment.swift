@@ -48,6 +48,15 @@ extension NSAttributedString.Key {
         hasAttachments = false
     }
 
+    /// NG で隠すレスの枠は、通信も再生も残さない
+    func drop(posts: Set<Int>) {
+        for (key, view) in views where posts.contains(key.post) {
+            if playing === view { stop() }
+            view.unload()
+            views[key] = nil
+        }
+    }
+
     func play(_ view: MediaView) {
         stop()
         playing = view

@@ -18,7 +18,7 @@ import Testing
 @MainActor struct SettingsTests {
     @Test func タブは表示と一覧とレスとデータ() {
         let s = Screen(); defer { s.clean() }
-        #expect(settings(s).tabs.tabViewItems.map(\.label) == ["表示", "一覧", "レス", "データ"])
+        #expect(settings(s).tabs.tabViewItems.map(\.label) == ["表示", "一覧", "レス", "データ", "NG"])
     }
 
     @Test func 変更は保存され開き直しても残る() throws {

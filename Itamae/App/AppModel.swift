@@ -160,6 +160,20 @@ enum PostingState: Equatable {
 
     var favorites: [Board] { state.favorites }
 
+    var ngEntries: [NGEntry] { state.ng }
+
+    func addNG(_ entry: NGEntry) {
+        guard !entry.isBlank, !state.ng.contains(entry) else { return }
+        state.ng.append(entry)
+        changed()
+    }
+
+    func removeNG(_ entry: NGEntry) {
+        guard state.ng.contains(entry) else { return }
+        state.ng.removeAll { $0 == entry }
+        changed()
+    }
+
     var threads: [ThreadSummary] {
         // 保存済みは開いた日時の順のまま出す
         ThreadList.arrange(listed, sort: selection == .saved ? .number : preferences.threadSort,

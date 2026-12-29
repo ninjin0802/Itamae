@@ -69,10 +69,13 @@ public struct AppState: Codable, Hashable, Sendable {
     /// 開いていたタブと、選んでいたタブの位置。前の版の state.json にないので optional にする
     public var tabs: [SavedTab]?
     public var selectedTab: Int?
+    /// 登録した順
+    public var ng: [NGEntry]
 
     public init(schemaVersion: Int = AppState.currentVersion, favorites: [Board] = [],
                 threads: [String: ThreadRecord] = [:], drafts: [String: Draft] = [:],
-                threadDrafts: [String: ThreadDraft] = [:], tabs: [SavedTab]? = nil, selectedTab: Int? = nil) {
+                threadDrafts: [String: ThreadDraft] = [:], tabs: [SavedTab]? = nil, selectedTab: Int? = nil,
+                ng: [NGEntry] = []) {
         self.schemaVersion = schemaVersion
         self.favorites = favorites
         self.threads = threads
@@ -80,6 +83,7 @@ public struct AppState: Codable, Hashable, Sendable {
         self.threadDrafts = threadDrafts
         self.tabs = tabs
         self.selectedTab = selectedTab
+        self.ng = ng
     }
 
     // 保存されていた値は URL や保存先の組み立てに使うので、読むときに検査する
@@ -92,7 +96,8 @@ public struct AppState: Codable, Hashable, Sendable {
                   // 前の版の state.json にはない
                   threadDrafts: try values.decodeIfPresent([String: ThreadDraft].self, forKey: .threadDrafts) ?? [:],
                   tabs: try values.decodeIfPresent([SavedTab].self, forKey: .tabs),
-                  selectedTab: try values.decodeIfPresent(Int.self, forKey: .selectedTab))
+                  selectedTab: try values.decodeIfPresent(Int.self, forKey: .selectedTab),
+                  ng: try values.decodeIfPresent([NGEntry].self, forKey: .ng) ?? [])
         guard favorites.allSatisfy({ isAllowedHost($0.host) && isBoardDirectory($0.directory) }),
               threads.keys.allSatisfy(Self.isStorageKey), drafts.keys.allSatisfy(Self.isStorageKey),
               threadDrafts.keys.allSatisfy(isBoardDirectory),

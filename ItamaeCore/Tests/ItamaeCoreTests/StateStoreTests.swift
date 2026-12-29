@@ -200,3 +200,16 @@ func 壊れていたら控えに移す(json: String) throws {
         }
     }
 }
+
+@Test func NGの項目がない前の形式をそのまま読み書き足せる() throws {
+    try withFolder { folder, store in
+        let json = #"{"schemaVersion":1,"favorites":[],"threads":{},"drafts":{},"threadDrafts":{}}"#
+        try Data(json.utf8).write(to: folder.appending(path: "state.json"))
+        var state = try store.load()
+        #expect(state.ng.isEmpty)
+        state.ng = [NGEntry(.id, "abc"), NGEntry(.word, "語")]
+        try store.save(state)
+        #expect(try store.load() == state)
+        #expect(try names(folder) == ["state.json"])
+    }
+}
