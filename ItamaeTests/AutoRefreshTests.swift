@@ -275,6 +275,24 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         #expect(s.model.notice == nil)
     }
 
+    @Test func 間隔待ちで断られても別の相手の失敗の知らせと再読み込みの相手は残す() async throws {
+        let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
+        await s.model.refresh(list: true)
+        s.model.dismissNotice()
+        await s.model.start()
+        s.now += 4
+        await s.transport.set(datURL(viewA), dat(3))
+        func menuRequests() async -> Int { await s.transport.requests.count { $0.hasSuffix("bbsmenu.json") } }
+        let before = await menuRequests()
+        // 板一覧はまた失敗し、一覧は間隔待ちで断られる
+        await s.model.retry()
+        #expect(s.model.notice == "インターネットに接続できません" && s.model.canRetry)
+        await s.model.retry()
+        #expect(await menuRequests() == before + 2)
+        s.model.dismissNotice()
+        #expect(s.model.notice == "スレ一覧の自動更新を止めました。インターネットに接続できません（あと 76 秒で更新できます）")
+    }
+
     @Test func 止まっていても板一覧の読み込み失敗を出す() async throws {
         let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
         await s.model.start()

@@ -262,20 +262,32 @@ enum PostingState: Equatable {
         guard !targets.isEmpty else { return }
         notice = nil
         stoppedWait = ""
-        var wait: TimeInterval = 0
-        if targets.contains(.menu) { await loadMenu() }
+        var waits: [TimeInterval] = []
+        // 止まっていない相手の失敗。後の相手の残り秒数で上書きされるので控える
+        var other: (message: String, request: Request)?
+        func keepOther() {
+            if let failure, message == failure.message, stopped[failure.request] == nil { other = failure }
+        }
+        if targets.contains(.menu) {
+            await loadMenu()
+            keepOther()
+        }
         if targets.contains(where: { if case .thread = $0 { true } else { false } }), let thread {
-            wait = await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true) ?? 0
+            waits.append(await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true) ?? 0)
+            keepOther()
         }
         if targets.contains(where: { if case .list = $0 { true } else { false } }), case .board(let board) = selection {
-            wait = max(wait, await loadList(board, manual: true))
+            waits.append(await loadList(board, manual: true))
+            keepOther()
         }
         // 止まったままの相手があれば、残り秒数や失敗の知らせで隠さず、何が止まっているかと再読み込みを出す
         guard !stopped.isEmpty else { return }
-        if wait > 0 {
-            message = nil
-            stoppedWait = Self.waitMessage(wait)
-        } else if let failure, stopped[failure.request] != nil, message == failure.message {
+        let wait = waits.max() ?? 0
+        if wait > 0 { stoppedWait = Self.waitMessage(wait) }
+        if let other {
+            (failure, message) = (other, other.message)
+        } else if waits.contains(where: { $0 > 0 && message == Self.waitMessage($0) })
+                    || failure.map({ stopped[$0.request] != nil && message == $0.message }) == true {
             message = nil
         }
     }
