@@ -303,7 +303,7 @@ import Testing
 
         s.controller.openCompose()
         s.controller.view.layoutSubtreeIfNeeded()
-        s.controller.composer.body.string = "書きかけ"
+        s.controller.composer.body.insertText("書きかけ", replacementRange: NSRange(location: 0, length: 0))
         try await stays()
         s.controller.closeCompose()
         s.controller.view.layoutSubtreeIfNeeded()
