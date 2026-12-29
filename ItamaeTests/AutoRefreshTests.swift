@@ -293,6 +293,62 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         #expect(s.model.notice == "スレ一覧の自動更新を止めました。インターネットに接続できません（あと 76 秒で更新できます）")
     }
 
+    /// 板と開いたスレがある状態
+    private func opened(_ s: Screen) async throws {
+        await s.transport.set(listURL(soft), subjects(3))
+        await s.transport.set(datURL(viewA), dat(3))
+        await s.model.select(.board(soft))
+        await s.model.open(viewA, host: host)
+    }
+
+    @Test func 自動更新が止まっても板一覧の失敗は残り再読み込みで取り直す() async throws {
+        let s = Screen(); defer { s.clean() }
+        try await opened(s)
+        await s.model.start()
+        for isList in [false, true] {
+            s.model.autoRefreshStopped(URLError(.notConnectedToInternet), list: isList)
+            #expect(s.model.notice == "インターネットに接続できません" && s.model.canRetry)
+        }
+        s.now += 100
+        let before = await s.transport.requests.count
+        await s.model.retry()
+        let retried = await s.transport.requests.dropFirst(before)
+        #expect(retried.count == 3 && retried.contains { $0.hasSuffix("bbsmenu.json") })
+    }
+
+    @Test func 自動更新が止まっても保存の失敗の知らせは残る() async throws {
+        let s = Screen(); defer { s.clean() }
+        // 保存先をファイルにして、書けなくする
+        try Data().write(to: s.folder)
+        try await opened(s)
+        let shown = try #require(s.model.notice)
+        #expect(shown.hasPrefix("保存できませんでした"))
+        for isList in [false, true] {
+            s.model.autoRefreshStopped(URLError(.notConnectedToInternet), list: isList)
+            #expect(s.model.notice == shown)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func 自動更新が止まると自分の失敗と待ちの知らせは消える(isList: Bool) async throws {
+        let s = Screen(); defer { s.clean() }
+        try await opened(s)
+        let stopped = "\(isList ? "スレ一覧" : "スレ")の自動更新を止めました。インターネットに接続できません"
+        let url = isList ? listURL(soft) : datURL(viewA)
+        await s.transport.remove(url)
+        s.now += 11
+        await s.model.refresh(list: isList)
+        #expect(s.model.notice == "インターネットに接続できません")
+        s.model.autoRefreshStopped(URLError(.notConnectedToInternet), list: isList)
+        #expect(s.model.notice == stopped)
+
+        s.now += 4
+        await s.model.refresh(list: isList)
+        #expect(s.model.notice == "あと 6 秒で更新できます")
+        s.model.autoRefreshStopped(URLError(.notConnectedToInternet), list: isList)
+        #expect(s.model.notice == stopped)
+    }
+
     @Test func 止まっていても板一覧の読み込み失敗を出す() async throws {
         let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
         await s.model.start()

@@ -116,6 +116,8 @@ enum PostingState: Equatable {
         set { message = newValue }
     }
     private var message: String?
+    /// 最後に出した残り秒数の知らせ
+    @ObservationIgnored private var waitNotice: String?
     /// 自動更新が止まっている相手と、それぞれの理由
     private var stopped: [Request: String] = [:] { didSet { stoppedWait = "" } }
     /// 再読み込みが間隔待ちで断られたときに、止まっている知らせに添える
@@ -513,7 +515,8 @@ enum PostingState: Equatable {
             return
         }
         stopped[request] = Self.message("読み込めませんでした", error)
-        message = nil
+        // 隠れている知らせを出すために消すのは、この相手の失敗か残り秒数だけ
+        if message == waitNotice || (failure?.request == request && message == failure?.message) { message = nil }
     }
 
     func toggleFavorite(_ board: Board) {
@@ -935,7 +938,7 @@ enum PostingState: Equatable {
         }
         guard wait == 0 else {
             if isSelected, !quiet.contains(request) {
-                if manual { notice = Self.waitMessage(wait) } else if listed.isEmpty { explainEmpty(wait, request) }
+                if manual { showWait(wait) } else if listed.isEmpty { explainEmpty(wait, request) }
             }
             return wait
         }
@@ -1078,7 +1081,7 @@ enum PostingState: Equatable {
     /// 間隔待ちで取らないとき。黙って空白や知らせなしにしない
     private func explainWait(_ wait: TimeInterval, _ id: ThreadID, manual: Bool) {
         if manual {
-            notice = Self.waitMessage(wait)
+            showWait(wait)
         } else if isGone(id) {
             notice = Self.goneNotice
         } else if thread?.posts.isEmpty == true {
@@ -1092,7 +1095,7 @@ enum PostingState: Equatable {
             notice = message
             failure = (message, request)
         } else {
-            notice = Self.waitMessage(wait)
+            showWait(wait)
         }
     }
 
@@ -1183,6 +1186,11 @@ enum PostingState: Equatable {
 
     private func saveFailed(_ error: any Error) {
         notice = "保存できませんでした（\(error.localizedDescription)）"
+    }
+
+    private func showWait(_ wait: TimeInterval) {
+        waitNotice = Self.waitMessage(wait)
+        notice = waitNotice
     }
 
     private static func waitMessage(_ wait: TimeInterval) -> String {
