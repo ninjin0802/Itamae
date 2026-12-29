@@ -169,3 +169,9 @@ import Testing
         #expect(opened == ["https://github.com/ninjin0802/Itamae", "https://github.com/ninjin0802/Itamae/issues"])
     }
 }
+
+@MainActor struct IconTests {
+    @Test func アプリアイコンが組み込まれている() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String == "AppIcon")
+    }
+}
