@@ -63,13 +63,19 @@ public enum PostBody {
 
     private static func threadLink(_ url: URL) -> ThreadLink? {
         // ホスト名はそのまま接続先になるので、使える文字を限る
-        guard let host = url.host()?.lowercased(),
-              let server = host.wholeMatch(of: /((?:[a-z0-9\-]+\.)+5ch)\.(?:io|net)/)?.1
-        else { return nil }
+        guard let host = url.host()?.lowercased() else { return nil }
+        let server: String
+        if let name = host.wholeMatch(of: /((?:[a-z0-9\-]+\.)+5ch)\.(?:io|net)/)?.1 {
+            server = name + ".io"
+        } else if host.wholeMatch(of: /(?:[a-z0-9\-]+\.)+bbspink\.com/) != nil {
+            server = host
+        } else {
+            return nil
+        }
         let path = url.path().split(separator: "/")
         guard path.count >= 4, path[0] == "test", path[1] == "read.cgi",
               let id = ThreadID(board: String(path[2]), key: String(path[3]))
         else { return nil }
-        return ThreadLink(host: server + ".io", id: id)
+        return ThreadLink(host: server, id: id)
     }
 }

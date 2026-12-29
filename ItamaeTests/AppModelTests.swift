@@ -464,6 +464,17 @@ private func dat(_ title: String, _ count: Int) -> String {
         }
     }
 
+    @Test func 板が1件もない板一覧は失敗にしてキャッシュも画面も変えない() async throws {
+        let f = Fixture(); defer { f.clean() }
+        try f.write("cache/bbsmenu.json", menu("old"))
+        await f.transport.set(menuURL, #"{"menu_list":[]}"#)
+        let model = f.model()
+        await model.start()
+        #expect(model.categories.first?.boards.first?.name == "old")
+        #expect(model.notice == "読み込めませんでした（5ch の応答が正しくありません）")
+        #expect(f.file("cache/bbsmenu.json") == menu("old"))
+    }
+
     @Test func 板一覧を取ったらお気に入りと選択中の板のサーバー名を合わせる() async throws {
         let f = Fixture(); defer { f.clean() }
         let old = Board(name: "board", host: "old.5ch.io", directory: "soft")

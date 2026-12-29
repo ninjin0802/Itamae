@@ -235,7 +235,9 @@ struct OpenThread {
         defer { loading.remove(.menu) }
         do {
             let data = try await client.boardMenu()
-            categories = try BoardMenuParser.parse(data)
+            let parsed = try BoardMenuParser.parse(data)
+            guard !parsed.isEmpty else { throw FetchError.invalidContent }
+            categories = parsed
             saveCache(data, "bbsmenu.json")
             followServers()
         } catch {

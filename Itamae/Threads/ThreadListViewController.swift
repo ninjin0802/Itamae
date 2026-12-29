@@ -13,10 +13,13 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     private let model: AppModel
     private let preferences: Preferences
     let table = NSTableView()
+    let delay = SelectionDelay()
     let placeholder = NSTextField(wrappingLabelWithString: "")
     private(set) var rows: [ThreadRow] = []
     private var compact = false
     private var selection: SidebarItem?
+    /// キーで選んで、まだ開いていない行
+    private var pending: ThreadID?
     private var isSyncing = false
 
     init(model: AppModel, preferences: Preferences) {
@@ -84,7 +87,11 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
             compact = state.compact
             table.reloadData()
         }
-        if let index = rows.firstIndex(where: { $0.id == state.openID }) {
+        if state.selection != selection {
+            delay.cancel()
+            pending = nil
+        }
+        if let index = rows.firstIndex(where: { $0.id == pending ?? state.openID }) {
             table.selectRowIndexes([index], byExtendingSelection: false)
         } else {
             table.deselectAll(nil)
@@ -119,7 +126,12 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncing, rows.indices.contains(table.selectedRow) else { return }
         let id = rows[table.selectedRow].id
-        // すぐに始めて、開くスレが決まる前に画面の更新で選択が戻らないようにする
-        Task.immediate { await model.open(id) }
+        pending = id
+        // クリックはすぐに始めて、開くスレが決まる前に画面の更新で選択が戻らないようにする
+        delay.run { [weak self] in
+            guard let self else { return }
+            pending = nil
+            await model.open(id)
+        }
     }
 }

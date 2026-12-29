@@ -29,10 +29,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private let model: AppModel
     private let defaults: UserDefaults
     let outline = NSOutlineView()
+    let delay = SelectionDelay()
     private var roots: [Node] = []
     private var shown: State?
     /// 同じ板はお気に入りと板一覧の両方に並ぶので、どちらの行を選んだかを覚える
     private var selectedID: String?
+    /// キーで選んで、まだ開いていない行
+    private var pending: SidebarItem?
     private var isSyncing = false
 
     init(model: AppModel, defaults: UserDefaults) {
@@ -87,7 +90,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             }
         }
         shown = state
-        select(state.selection)
+        select(pending ?? state.selection)
     }
 
     private func select(_ item: SidebarItem?) {
@@ -118,7 +121,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         return [
             Node("favorites", "お気に入り",
-                 children: favorites.isEmpty ? [Node("hint", "板を右クリックして追加できます")] : favorites, isSection: true),
+                 children: favorites.isEmpty ? [Node("hint", "板を右クリックして\n追加できます")] : favorites, isSection: true),
             Node("saved", "保存済み", children: [Node("saved/threads", "読んだスレ", item: .saved)], isSection: true),
             Node("menu", "板一覧", children: categories, isSection: true),
         ]
@@ -176,7 +179,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncing, let node = outline.item(atRow: outline.selectedRow) as? Node, let item = node.item else { return }
         selectedID = node.id
-        Task.immediate { await model.select(item) }
+        pending = item
+        delay.run { [weak self] in
+            guard let self else { return }
+            pending = nil
+            await model.select(item)
+        }
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) { remember(notification, expanded: true) }
@@ -191,7 +199,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         // 閉じていた分類を開いたら、選んでいる板の行を選び直す
         if expanded, !isSyncing {
             isSyncing = true
-            select(model.selection)
+            select(pending ?? model.selection)
             isSyncing = false
         }
     }

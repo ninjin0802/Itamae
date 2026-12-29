@@ -63,3 +63,13 @@ func URLの後ろの記号は含めない(tail: String) {
     let text = "https://example.com/" + String(repeating: ")", count: 100_000)
     #expect(PostBody.parse(text).count == 2)
 }
+
+@Test func BBSPINKのスレへのリンク() {
+    let link = ThreadLink(host: "mercury.bbspink.com", id: ThreadID(board: "board", key: "1768580567")!)
+    let text = "https://mercury.bbspink.com/test/read.cgi/board/1768580567/l50"
+    #expect(PostBody.parse(text) == [.thread(link, label: text)])
+    for text in ["https://evilbbspink.com/test/read.cgi/board/1768580567/",
+                 "https://bbspink.com.example.com/test/read.cgi/board/1768580567/"] {
+        #expect(PostBody.parse(text) == [.link(url(text), label: text)])
+    }
+}

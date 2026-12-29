@@ -121,6 +121,79 @@ private actor ListTransport: HTTPTransport {
         try await wait { sidebar.outline.selectedRow == 1 }
     }
 
+    @Test func キーで選んでいる間は開かず止まってから最後の行だけを開く() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let suite = "ItamaeTests.\(UUID().uuidString)"
+        let preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
+        preferences.threadSort = .number
+        let transport = ListTransport()
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let model = AppModel(directory: folder, transport: transport, preferences: preferences, version: "0.1.0",
+                             now: { now })
+        defer {
+            model.flush()
+            try? FileManager.default.removeItem(at: folder)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let c = ThreadID(board: "soft", key: "1700000003")!
+        let list = ThreadListViewController(model: model, preferences: preferences)
+        list.loadViewIfNeeded()
+        list.delay.isKeyEvent = { true }
+        await transport.set([(a, "A", 1), (b, "B", 1), (c, "C", 1)])
+        await model.select(.board(board))
+        try await wait { list.rows.count == 3 }
+
+        list.table.selectRowIndexes([0], byExtendingSelection: false)
+        list.table.selectRowIndexes([1], byExtendingSelection: false)
+        // 待っている間に一覧が更新されても、選びかけの行に付いていく
+        await transport.set([(c, "C", 1), (a, "A", 1), (b, "B", 1)])
+        now += 11
+        await model.select(.board(board))
+        try await wait { list.rows.map(\.id) == [c, a, b] }
+        #expect(list.table.selectedRow == 2)
+        #expect(await transport.requests.filter { $0.hasSuffix(".dat") }.isEmpty)
+        try await wait { model.thread?.id == b && model.thread?.title == "title" }
+        #expect(await transport.requests.filter { $0.hasSuffix(".dat") } == ["https://egg.5ch.io/soft/dat/\(b.key).dat"])
+
+        // クリックはすぐ開く
+        list.delay.isKeyEvent = { false }
+        list.table.selectRowIndexes([0], byExtendingSelection: false)
+        #expect(model.thread?.id == c)
+    }
+
+    @Test func 板もキーで選んでいる間は開かない() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let suite = "ItamaeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set(["category/c"], forKey: "expandedCategories")
+        let model = AppModel(directory: folder, transport: ListTransport(), preferences: Preferences(defaults: defaults),
+                             version: "0.1.0", now: { Date() })
+        defer {
+            model.flush()
+            try? FileManager.default.removeItem(at: folder)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let sidebar = SidebarViewController(model: model, defaults: defaults)
+        sidebar.loadViewIfNeeded()
+        sidebar.delay.isKeyEvent = { true }
+        await model.start()
+        try await wait { sidebar.outline.numberOfRows == 7 }
+        let hint = sidebar.outline.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NSTableCellView
+        #expect(hint?.textField?.stringValue == "板を右クリックして\n追加できます")
+
+        sidebar.outline.selectRowIndexes([6], byExtendingSelection: false)
+        #expect(model.selection == nil)
+        // 待っている間に表を作り直しても、選びかけの行は戻らない
+        model.toggleFavorite(board)
+        try await wait {
+            let menu = NSMenu()
+            sidebar.fill(menu, row: 1)
+            return !menu.items.isEmpty
+        }
+        #expect(sidebar.outline.selectedRow == 6)
+        try await wait { model.selection == .board(board) }
+    }
+
     private func wait(_ condition: () -> Bool) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(condition())
