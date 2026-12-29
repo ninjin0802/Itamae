@@ -3,14 +3,36 @@ import ItamaeCore
 import Testing
 @testable import Itamae
 
+@MainActor private final class Box {
+    var gap: CGFloat = .infinity
+}
+
 @MainActor struct OwnPostViewTests {
-    private func shown(_ count: Int = 40, tree: Bool = false, _ body: (Int) -> String = { "本文\($0)" }) async throws -> Screen {
+    private func shown(_ count: Int, tree: Bool = false, _ body: (Int) -> String = { "本文\($0)" }) async throws -> Screen {
         let s = Screen()
         s.window.appearance = NSAppearance(named: .aqua)
         s.preferences.showsTree = tree
         await s.transport.set(datURL(viewA), dat(count, body))
         try await s.open(viewA, count: count)
         return s
+    }
+
+    /// 開いているスレに書き込み、成功の応答が `number` を返す
+    private func post(_ s: Screen, as number: Int,
+                      beforeReply: @escaping @MainActor @Sendable () async -> Void = {}) async {
+        await s.transport.answerPost(resnum: number, beforeReply)
+        s.model.sleep = { _ in }
+        s.model.setDraft(Draft(name: "", mail: "", message: "書き込み"), for: viewA)
+        await s.model.submitDraft()
+        #expect(s.model.posting == .idle)
+    }
+
+    /// 更新して `count` レスにする
+    private func arrive(_ s: Screen, _ count: Int, _ body: (Int) -> String = { "本文\($0)" }) async throws {
+        await s.transport.set(datURL(viewA), dat(count, body))
+        s.now += 11
+        await s.model.refresh()
+        try await s.wait { s.controller.ranges.count == count }
     }
 
     /// 本文の座標の1点の色の鮮やかさ
@@ -27,10 +49,12 @@ import Testing
     }
 
     @Test(arguments: [false, true]) func 番号の後に自分と付けて左端に帯を引く(tree: Bool) async throws {
-        let s = try await shown(3, tree: tree) { $0 == 3 ? "&gt;&gt;2" : "本文\($0)" }; defer { s.clean() }
+        let body: (Int) -> String = { $0 == 3 ? "&gt;&gt;2" : "本文\($0)" }
+        let s = try await shown(2, tree: tree, body); defer { s.clean() }
         #expect(!s.string.contains("自分"))
-        s.model.toggleOwn(3)
-        try await s.wait { s.string.contains("\n3　自分　名無し") }
+        await post(s, as: 3)
+        try await arrive(s, 3, body)
+        #expect(s.string.contains("\n3　自分　名無し"))
         #expect(!s.string.contains("2　自分"))
         #expect(try bar(s, 3) > 0.3)
         #expect(try bar(s, 2) < 0.1)
@@ -41,39 +65,36 @@ import Testing
         let search = NSAccessibilityCustomRotor.SearchParameters()
         search.searchDirection = .previous
         #expect(s.controller.rotor(rotor, resultFor: search)?.customLabel?.hasPrefix("3　自分　") == true)
-
-        s.model.toggleOwn(3)
-        try await s.wait { !s.string.contains("自分") }
-        #expect(try bar(s, 3) < 0.1)
     }
 
-    @Test(arguments: [false, true]) func 印を変えても読んでいた位置と選んだレスを保つ(tree: Bool) async throws {
-        let s = try await shown(tree: tree); defer { s.clean() }
+    @Test(arguments: [false, true]) func 表示中のレスに印が付いても読んでいた位置と選んだレスを保つ(tree: Bool) async throws {
+        let s = try await shown(40, tree: tree); defer { s.clean() }
         s.scroll(to: s.controller.top(of: 20)! - 5)
         s.controller.select(post: 21)
-        for number in [20, 2] {
-            s.model.toggleOwn(number)
-            try await s.wait { s.string.contains("\n\(number)　自分　") }
-            #expect(abs(s.gap(20) - 5) < 1)
-            #expect(s.controller.selectedPost == 21)
+        // 自分のレスが応答より先に届いた場合。到着の分は別のテストで見るので、印が付く直前の位置と比べる
+        let before = Box()
+        await post(s, as: 41) {
+            try? await self.arrive(s, 42)
+            before.gap = s.gap(20)
         }
+        try await s.wait { s.string.contains("\n41　自分　") }
+        #expect(abs(s.gap(20) - before.gap) < 1)
+        #expect(s.controller.selectedPost == 21)
     }
 
     @Test func 末尾に足すレスにも印を付ける() async throws {
         let s = try await shown(30); defer { s.clean() }
         // まだ届いていない番号を先に覚える
-        s.model.toggleOwn(31)
-        await s.transport.set(datURL(viewA), dat(31))
-        s.now += 11
-        await s.model.refresh()
-        try await s.wait { s.controller.ranges.count == 31 }
+        await post(s, as: 31)
+        try await arrive(s, 31)
         #expect(s.string.contains("\n31　自分　"))
     }
 
     @Test func ポップアップにも出して帯を引く() async throws {
-        let s = try await shown(3) { $0 == 3 ? "&gt;&gt;1-2" : "本文\($0)" }; defer { s.clean() }
-        s.model.toggleOwn(2)
-        try await s.wait { s.string.contains("2　自分　") }
+        let body: (Int) -> String = { $0 == 3 ? "&gt;&gt;1-2" : "本文\($0)" }
+        let s = try await shown(1, body); defer { s.clean() }
+        await post(s, as: 2)
+        try await arrive(s, 3, body)
         s.controller.select(post: 3)
         s.controller.showReferences()
         let popover = try #require(s.controller.popover)
@@ -85,35 +106,20 @@ import Testing
         #expect(bar.frame.maxY <= popover.label.frame.maxY + 1)
     }
 
-    @Test func 右クリックでレスの上だけに付け外しを出す() async throws {
-        let s = try await shown(3); defer { s.clean() }
+    @Test func 右クリックは標準のメニューのまま() async throws {
+        let s = try await shown(1); defer { s.clean() }
+        await post(s, as: 2)
+        try await arrive(s, 2)
         let text = s.controller.text
-        func menu(at point: NSPoint) throws -> NSMenu {
+        for number in [1, 2] {
+            let card = try #require(s.controller.cardRect(number))
             let event = try #require(NSEvent.mouseEvent(
-                with: .rightMouseDown, location: text.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                windowNumber: s.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            return try #require(text.menu(for: event))
-        }
-        func own(_ menu: NSMenu) -> [NSMenuItem] { menu.items.filter { $0.title.hasPrefix("自分のレス") } }
-        let card = try #require(s.controller.cardRect(2))
-        // 文字のないカードの右端でも、そのレスが対象
-        let inside = NSPoint(x: card.maxX - 4, y: card.maxY - 4)
-
-        let first = try menu(at: inside)
-        #expect(own(first).map(\.title) == ["自分のレスにする"])
-        #expect(first.items.contains { $0.action == #selector(NSText.copy(_:)) })
-        let item = try #require(own(first).first)
-        #expect(NSApp.sendAction(item.action!, to: item.target, from: item))
-        #expect(s.model.ownPosts == [2])
-        try await s.wait { s.string.contains("2　自分　") }
-
-        let second = try #require(s.controller.cardRect(2))
-        #expect(own(try menu(at: NSPoint(x: second.midX, y: second.midY))).map(\.title) == ["自分のレスから外す"])
-        // カードの間、左の余白、末尾より下はレスの外
-        let last = try #require(s.controller.cardRect(3))
-        for point in [NSPoint(x: second.midX, y: second.maxY + 5), NSPoint(x: 4, y: second.midY),
-                      NSPoint(x: second.midX, y: last.maxY + 20)] {
-            #expect(own(try menu(at: point)).isEmpty, "\(point)")
+                with: .rightMouseDown, location: text.convert(NSPoint(x: card.midX, y: card.midY), to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: s.window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1))
+            let menu = try #require(text.menu(for: event))
+            #expect(menu.items.contains { $0.action == #selector(NSText.copy(_:)) })
+            #expect(!menu.items.contains { $0.title.contains("自分") })
         }
     }
 }

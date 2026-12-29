@@ -566,14 +566,13 @@ private actor Server: HTTPTransport {
         #expect(f.model.ownPosts == [2])
     }
 
-    @Test func 分からないときは次に届いたログから探す() async throws {
+    @Test func 分からないときは同じ本文が届いても付けない() async throws {
         let f = await fixture(); defer { f.clean() }
         await f.server.set(postURL, "<title>?</title>")
         await f.model.submitDraft()
-        #expect(f.model.posting == .unknown && f.model.ownPosts == [])
+        #expect(f.model.posting == .unknown)
         await refresh(f, ["1", "本文"])
-        #expect(f.model.ownPosts == [2])
-        #expect(try saved(f) == [2])
+        #expect(f.model.ownPosts == [])
     }
 
     @Test func 失敗とやめるでは探さない() async {
@@ -603,8 +602,8 @@ private actor Server: HTTPTransport {
         #expect(f.model.ownPosts == [3])
     }
 
-    @Test func 送信中に始まった取得で見つからなくても探し続ける() async {
-        let f = await fixture(); defer { f.clean() }
+    @Test func 送信中に始まった取得では付けず次の取得で付ける() async {
+        let f = await fixture(adding: ["本文"]); defer { f.clean() }
         await f.server.hold(datURL(a))
         let load = Task { await f.model.refresh() }
         await f.server.waitFor(datURL(a))
@@ -612,7 +611,20 @@ private actor Server: HTTPTransport {
         await f.model.submitDraft()
         await f.server.release(datURL(a))
         await load.value
-        await refresh(f, ["1", "本文"])
+        #expect(f.model.ownPosts == [])
+        // 他人のレスは消され、自分のレスが届く
+        await refresh(f, ["1", "あぼーん", "本文"])
+        #expect(f.model.ownPosts == [3])
+    }
+
+    @Test func 取得に失敗したら次の取得まで持ち越す() async {
+        let f = await fixture(adding: ["本文"]); defer { f.clean() }
+        await f.server.setStatus(datURL(a), 500)
+        await f.model.submitDraft()
+        #expect(f.model.ownPosts == [])
+        await f.server.setStatus(datURL(a), 200)
+        f.now += 600
+        await f.model.refresh()
         #expect(f.model.ownPosts == [2])
     }
 
@@ -642,17 +654,13 @@ private actor Server: HTTPTransport {
         #expect(try saved(f) == [2])
     }
 
-    @Test func 手で付け外しでき開き直しても残る() async throws {
-        let f = await fixture(); defer { f.clean() }
-        f.model.toggleOwn(1)
+    @Test func 開き直しても残る() async {
+        let f = await fixture(adding: ["本文"]); defer { f.clean() }
+        await f.model.submitDraft()
         f.model.flush()
         let next = AppModel(directory: f.folder, transport: f.server, preferences: f.preferences, version: "0.1.0",
                             now: { f.now })
         await next.open(a, host: listHost)
-        #expect(next.ownPosts == [1])
-        next.toggleOwn(1)
-        next.flush()
-        #expect(next.ownPosts == [])
-        #expect(try saved(f) == [])
+        #expect(next.ownPosts == [2])
     }
 }

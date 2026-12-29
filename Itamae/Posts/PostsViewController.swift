@@ -683,31 +683,6 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         return rects
     }
 
-    // MARK: - 右クリック
-
-    /// `point`（本文の座標）にカードがあるレス
-    private func post(at point: NSPoint) -> Int? {
-        let index = firstIndex { (lineBottom(NSMaxRange($0) - 1) ?? 0) + cardPadding.height < point.y }
-        guard index < order.count, cardRect(order[index])?.contains(point) == true else { return nil }
-        return order[index]
-    }
-
-    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
-        // 文字の位置は余白でも近くのレスになるので、クリックした点で決める
-        guard let number = post(at: view.convert(event.locationInWindow, from: nil)) else { return menu }
-        let item = NSMenuItem(title: model.ownPosts.contains(number) ? "自分のレスから外す" : "自分のレスにする",
-                              action: #selector(toggleOwn), keyEquivalent: "")
-        item.target = self
-        item.tag = number
-        menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
-        return menu
-    }
-
-    @objc private func toggleOwn(_ sender: NSMenuItem) {
-        model.toggleOwn(sender.tag)
-    }
-
     // MARK: - リンクとポップアップ
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {

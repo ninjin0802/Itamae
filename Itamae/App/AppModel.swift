@@ -33,7 +33,7 @@ enum PostingState: Equatable {
         let host, title: String
     }
 
-    /// 番号が分からず、届くログから探している自分のレス
+    /// 番号が分からず、送信後の取得で探す自分のレス
     private struct Search: Equatable {
         let id = UUID()
         let after: Int
@@ -228,18 +228,6 @@ enum PostingState: Equatable {
     /// 開いているスレの自分のレスの番号
     var ownPosts: Set<Int> { thread.flatMap { state.threads[$0.id.storageKey]?.mine } ?? [] }
 
-    func toggleOwn(_ number: Int) {
-        guard let id = thread?.id else { return }
-        setOwn(!ownPosts.contains(number), number, id)
-    }
-
-    private func setOwn(_ isOwn: Bool, _ number: Int, _ id: ThreadID) {
-        guard var mine = state.threads[id.storageKey].map({ $0.mine ?? [] }) else { return }
-        if isOwn { mine.insert(number) } else { mine.remove(number) }
-        state.threads[id.storageKey]?.mine = mine
-        changed()
-    }
-
     func unread(_ summary: ThreadSummary) -> Int? { state.unread(summary) }
 
     func momentum(_ summary: ThreadSummary) -> Int { Int(summary.momentum(now: now()).rounded()) }
@@ -306,16 +294,15 @@ enum PostingState: Equatable {
         switch outcome {
         case .confirm(let message, let form): postings[id] = .confirm(message: message, form: form)
         case .failure(let message): postings[id] = .failed(message)
-        case .unknown:
-            postings[id] = .unknown
-            search(id)
+        case .unknown: postings[id] = .unknown
         case .success(let number):
             postings[id] = nil
             if let number, let sent = sent[id], number > sent.after {
                 searching[id] = nil
                 markPosted(number, id)
             } else {
-                search(id)
+                // 送る前の番号が分からなければ、前からある他人の同じ本文と区別できないので探さない
+                searching[id] = sent[id].flatMap { $0.after > 0 ? Search(after: $0.after, message: $0.draft.message) : nil }
             }
             var draft = draft(for: id)
             // 送っている間に書き足した本文は消さない
@@ -332,17 +319,11 @@ enum PostingState: Equatable {
         max(thread.posts.count, state.threads[thread.id.storageKey]?.count ?? 0)
     }
 
-    private func search(_ id: ThreadID) {
-        // 送る前の番号が分からなければ、前からある他人の同じ本文と区別できないので探さない
-        searching[id] = sent[id].flatMap { $0.after > 0 ? Search(after: $0.after, message: $0.draft.message) : nil }
-    }
-
-    /// `isLast` は、送信が終わった後に始めた取得
-    private func find(_ id: ThreadID, in posts: [Post], isLast: Bool) {
-        guard let search = searching[id] else { return }
-        let found = posts.filter { $0.number > search.after && PostBody.isSameText(search.message, $0.rawBody) }
-        if found.isEmpty, !isLast { return }
+    /// `started` は取得を始めた時点の探しもの。自分のレスが必ず入っている、送信後に始めた取得だけを使う
+    private func find(_ started: Search?, in posts: [Post], of id: ThreadID) {
+        guard let started, started == searching[id] else { return }
         searching[id] = nil
+        let found = posts.filter { $0.number > started.after && PostBody.isSameText(started.message, $0.rawBody) }
         if found.count == 1 {
             markPosted(found[0].number, id)
             flush()
@@ -354,7 +335,10 @@ enum PostingState: Equatable {
             state.threads[id.storageKey] = ThreadRecord(title: sent.title, host: sent.host, lastModified: nil,
                                                         count: 0, readUpTo: 0, openedAt: now())
         }
-        setOwn(true, number, id)
+        // 書き換える式の中で state を読むと排他違反で落ちるので、先に取り出す
+        let mine = state.threads[id.storageKey]?.mine ?? []
+        state.threads[id.storageKey]?.mine = mine.union([number])
+        changed()
     }
 
     private func reload(afterPostingTo id: ThreadID) async {
@@ -466,9 +450,8 @@ enum PostingState: Equatable {
             switch result {
             case .unchanged:
                 // 送信中の取得で自分のレスが届いていると、送った後の取得は変化なしになる
-                if searching[id] != nil, let data = cached?.data {
-                    let log = await Self.parse(data)
-                    find(id, in: log.posts, isLast: started == searching[id])
+                if started != nil, let data = cached?.data {
+                    find(started, in: await Self.parse(data).posts, of: id)
                 }
             case .gone:
                 gone.insert(id)
@@ -488,7 +471,7 @@ enum PostingState: Equatable {
                 }
                 remember(id, host: host, log: log, lastModified: lastModified, openedAt: openedAt)
                 if isOpen { show(log) }
-                find(id, in: log.posts, isLast: started == searching[id])
+                find(started, in: log.posts, of: id)
             }
         } catch {
             await gate.recordFailure(request, now: now())

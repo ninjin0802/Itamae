@@ -11,13 +11,35 @@ actor DatTransport: HTTPTransport {
     private var bodies: [String: String] = [:]
     private(set) var requests: [String] = []
 
+    /// 書き込みの応答の `X-Resnum` と、応答を返す前に起こすこと
+    private var resnum = 0
+    private var beforeReply: @MainActor @Sendable () async -> Void = {}
+
     func set(_ url: String, _ body: String) { bodies[url] = body }
+
+    func answerPost(resnum: Int, _ beforeReply: @escaping @MainActor @Sendable () async -> Void) {
+        self.resnum = resnum
+        self.beforeReply = beforeReply
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!.absoluteString
         requests.append(url)
-        guard let body = bodies[url] else { throw URLError(.notConnectedToInternet) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+        var headers: [String: String] = [:]
+        var reply = bodies[url]
+        if request.url!.path.hasSuffix("/l1") {
+            let parts = request.url!.pathComponents
+            reply = """
+            <form method="POST" action="/test/bbs.cgi"><input type="hidden" name="bbs" value="\(parts[3])">
+            <input type="hidden" name="key" value="\(parts[4])"></form>
+            """
+        } else if request.httpMethod == "POST" {
+            await beforeReply()
+            reply = "<title>書きこみました。</title>"
+            headers["X-Resnum"] = "\(resnum)"
+        }
+        guard let body = reply else { throw URLError(.notConnectedToInternet) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: headers)!
         return (body.data(using: .shiftJIS)!, response)
     }
 }
