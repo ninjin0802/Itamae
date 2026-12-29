@@ -6,6 +6,8 @@ final class CreditsWindowController: NSWindowController {
     let source = NSButton(title: "ソースコード", target: nil, action: nil)
     let issues = NSButton(title: "不具合の報告", target: nil, action: nil)
     let fontLicense = NSButton(title: "フォントのライセンス", target: nil, action: nil)
+    // BBSPINK のサイトポリシー 3a に合わせ、正式名とリンクを出す
+    let pink = NSButton(title: "PINKちゃんねる http://www.bbspink.com/", target: nil, action: nil)
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     init() {
@@ -31,6 +33,8 @@ final class CreditsWindowController: NSWindowController {
         issues.action = #selector(openIssues)
         fontLicense.target = self
         fontLicense.action = #selector(openFontLicense)
+        pink.target = self
+        pink.action = #selector(openPink)
         // 使っているライブラリはないので、その一覧は出さない
         let stack = NSStackView(views: [
             icon, label("いたまえ", size: 20, weight: .bold), label(AppInfo.displayVersion),
@@ -40,6 +44,8 @@ final class CreditsWindowController: NSWindowController {
             label("フォント: Monapo（IPA フォントライセンス v1.0）", size: 11, color: .secondaryLabelColor),
             fontLicense,
             label("5ちゃんねる公式のアプリではありません", size: 11, color: .secondaryLabelColor),
+            label("PINKちゃんねる（BBSPINK）の公式アプリでもありません", size: 11, color: .secondaryLabelColor),
+            pink,
         ])
         stack.orientation = .vertical
         stack.spacing = 8
@@ -54,6 +60,8 @@ final class CreditsWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { fatalError("xib は使わない") }
+
+    @objc private func openPink() { openURL(URL(string: "http://www.bbspink.com/")!) }
 
     @objc private func openFontLicense() { openURL(AsciiArtFont.license) }
 

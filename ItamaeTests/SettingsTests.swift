@@ -192,7 +192,8 @@ import Testing
         }
         let all = strings(c.window!.contentView!).joined(separator: "\n")
         for text in [AppInfo.displayVersion, "いたまえ", "MIT License", "Copyright (c) 2026 ninjin",
-                     "5ちゃんねる公式のアプリではありません"] {
+                     "5ちゃんねる公式のアプリではありません",
+                     "PINKちゃんねる（BBSPINK）の公式アプリでもありません", "http://www.bbspink.com/"] {
             #expect(all.contains(text), "\(text)")
         }
 
@@ -200,7 +201,10 @@ import Testing
         c.openURL = { opened.append($0.absoluteString) }
         c.source.performClick(nil)
         c.issues.performClick(nil)
-        #expect(opened == ["https://github.com/ninjin0802/Itamae", "https://github.com/ninjin0802/Itamae/issues"])
+        c.pink.performClick(nil)
+        #expect(c.pink.title.contains("PINKちゃんねる"))
+        #expect(opened == ["https://github.com/ninjin0802/Itamae", "https://github.com/ninjin0802/Itamae/issues",
+                           "http://www.bbspink.com/"])
     }
 }
 
