@@ -268,7 +268,7 @@ function Noren(opt) {
       var again = document.getElementById('again');
       if (!again || !box.isConnected || still.matches) return;
       again.hidden = false;
-      again.addEventListener('click', function () { scrollTo(0, 0); play(); });
+      again.addEventListener('click', function () { scrollTo({ top: 0, behavior: 'instant' }); play(); });
     });
   } catch (e) { fail(e); }
 }
