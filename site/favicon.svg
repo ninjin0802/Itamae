@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-<!-- 16px で読めるよう、のれんを枠いっぱいにして >> だけにする -->
-<path fill="#2456a8" d="M1 4H31V30Q23.5 33 17 30V23H15V30Q8.5 33 1 30Z"/>
-<rect y="1" width="32" height="5" rx="2" fill="#b06a2c"/>
-<path fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M7 10.500L13 16.500L7 22.500M19 10.500L25 16.500L19 22.500"/>
+<!-- 16px で読めるよう >> だけにする。棒は布より張り出し、切れ目は短く2本（短パンに見えないように） -->
+<path fill="#2456a8" d="M3 6H29V29Q25.5 31 22 29V23H20V29Q16 31 12 29V23H10V29Q6.5 31 3 29Z"/>
+<rect y="2" width="32" height="4" rx="2" fill="#b06a2c"/>
+<path fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M8 9.5L14 15.5L8 21.5M18 9.5L24 15.5L18 21.5"/>
 </svg>
