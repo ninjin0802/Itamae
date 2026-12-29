@@ -15,10 +15,13 @@ final class PostPopover: NSGlassEffectView {
     private(set) var fittingHeight: CGFloat = 0
 
     /// `posts` は実際にあるレスだけ
-    init(posts: [Post], style: PostStyle, mine: Set<Int>, ng: [Int: NGEntry.Kind] = [:], width: CGFloat) {
+    init(posts: [Post], style: PostStyle, mine: Set<Int>, ng: [Int: NGEntry.Kind] = [:], width: CGFloat,
+         art: [Int: Bool] = [:]) {
         super.init(frame: .zero)
+        // NSTextField は左右に 2 pt ずつ余白を取る
         let rendered = PostRenderer.render(Array(posts.prefix(Self.limit)), style: style, mine: mine,
-                                           ng: ng, canReveal: false)
+                                           ng: ng, canReveal: false,
+                                           width: width - Self.inset.width * 2 - 4, art: art)
         let text = NSMutableAttributedString(attributedString: rendered.text)
         let all = NSRange(location: 0, length: text.length)
         text.removeAttribute(.link, range: all)

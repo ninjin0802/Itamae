@@ -26,6 +26,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private enum Item {
         static let sort = NSToolbarItem.Identifier("sort")
         static let search = NSToolbarItem.Identifier("search")
+        static let searchAll = NSToolbarItem.Identifier("searchAll")
         static let posts = NSToolbarItem.Identifier("postsSeparator")
         static let progress = NSToolbarItem.Identifier("progress")
         static let compose = NSToolbarItem.Identifier("compose")
@@ -44,6 +45,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     let threadList: ThreadListViewController
     let posts: PostsViewController
     private(set) var newThread: NewThreadSheet?
+    var presentSearch: (NSWindow, NSWindow) -> Void = { $0.beginSheet($1) }
+    let titleSearch: TitleSearchSheet
     var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
     private let autoRefresh: AutoRefresh
@@ -52,13 +55,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private let mode = NSToolbarItemGroup(itemIdentifier: Item.mode, titles: ["番号順", "ツリー"], selectionMode: .selectOne,
                                           labels: ["番号順", "ツリー"], target: nil, action: nil)
 
-    init(model: AppModel, preferences: Preferences, defaults: UserDefaults = .standard) {
+    init(model: AppModel, preferences: Preferences, defaults: UserDefaults = .standard,
+         searchTransport: any HTTPTransport = URLSessionTransport(
+             session: URLSession(configuration: TitleSearchSheet.configuration()))) {
         self.model = model
         self.preferences = preferences
         sidebar = SidebarViewController(model: model, defaults: defaults)
         threadList = ThreadListViewController(model: model, preferences: preferences)
         posts = PostsViewController(model: model, preferences: preferences)
         autoRefresh = AutoRefresh(model: model, preferences: preferences, now: { Date() })
+        titleSearch = TitleSearchSheet(search: TitleSearch(transport: searchTransport, version: AppInfo.version))
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 170
@@ -84,6 +90,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         super.init(window: window)
 
         window.delegate = self
+        titleSearch.onOpen = { [weak self] link in
+            Task.immediate { await model.open(link) }
+            self?.focusPosts(nil)
+        }
         window.handleKey = { [weak self] in self?.handleKey($0) ?? false }
         window.closeTab = { [weak model] in
             guard let model, model.tabs.count > 1 else { return false }
@@ -175,7 +185,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.newThread, Item.search, Item.posts, .flexibleSpace, Item.progress,
+        [.sidebarTrackingSeparator, Item.sort, Item.newThread, Item.searchAll, Item.search, Item.posts, .flexibleSpace, Item.progress,
          Item.autoRefresh, Item.autoScroll, Item.mode, Item.compose]
     }
 
@@ -207,6 +217,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             item.isBordered = true
             item.target = self
             item.action = #selector(openNewThread(_:))
+            return item
+        case Item.searchAll:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "全板のスレタイ検索"
+            item.toolTip = "全板のスレタイ検索（⇧⌘F）"
+            item.image = NSImage(systemSymbolName: "text.magnifyingglass", accessibilityDescription: "全板のスレタイ検索")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(searchAllThreads(_:))
             return item
         case Item.search:
             let item = NSSearchToolbarItem(itemIdentifier: identifier)
@@ -330,6 +349,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window?.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first?.beginSearchInteraction()
     }
 
+    @objc func findInThread(_ sender: Any?) { posts.find.open() }
+
+    @objc func findNext(_ sender: Any?) { posts.find.step(1) }
+
+    @objc func findPrevious(_ sender: Any?) { posts.find.step(-1) }
+
+    @objc func searchAllThreads(_ sender: Any?) {
+        guard let window, window.attachedSheet == nil else { return }
+        presentSearch(window, titleSearch)
+        titleSearch.makeFirstResponder(titleSearch.field)
+    }
+
     @objc func refresh(_ sender: Any?) {
         let responder = window?.firstResponder
         let inList = responder === sidebar.outline || responder === threadList.table
@@ -415,13 +446,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             return canNavigate
         case #selector(focusPosts(_:)), #selector(nextPost(_:)), #selector(previousPost(_:)),
              #selector(pageForward(_:)), #selector(pageBackward(_:)),
-             #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)):
+             #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)),
+             #selector(findInThread(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)):
             return canNavigate && posts.canFollow
         case #selector(jumpToNewPost(_:)): return canNavigate && posts.hasNewPosts
         case #selector(replyToSelectedPost(_:)): return canNavigate && posts.canReply && posts.replyTarget != nil
         case #selector(previousThread(_:)): return canNavigate && model.canGo(-1)
         case #selector(nextThread(_:)): return canNavigate && model.canGo(1)
-        case #selector(refresh(_:)): return window?.attachedSheet == nil
+        case #selector(refresh(_:)), #selector(searchAllThreads(_:)): return window?.attachedSheet == nil
         case #selector(previousTab(_:)), #selector(nextTab(_:)): return canNavigate && model.tabs.count > 1
         case #selector(newTab(_:)): return canNavigate && !model.tabs.isEmpty
         default: break

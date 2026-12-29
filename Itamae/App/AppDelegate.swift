@@ -102,6 +102,11 @@ import ItamaeCore
             item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             item("スレ名で絞り込む", #selector(MainWindowController.searchThreads(_:)), "f", [.command, .option]),
+            .separator(),
+            item("スレ内を検索…", #selector(MainWindowController.findInThread(_:)), "f"),
+            item("次を検索", #selector(MainWindowController.findNext(_:)), "g"),
+            item("前を検索", #selector(MainWindowController.findPrevious(_:)), "G"),
+            item("全板のスレタイ検索…", #selector(MainWindowController.searchAllThreads(_:)), "F"),
         ])
         add("表示", [
             item("ツリーで表示", #selector(MainWindowController.toggleTree(_:)), "T"),

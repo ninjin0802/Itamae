@@ -33,7 +33,8 @@ private func ngDat(_ count: Int, _ body: (Int) -> String = { "本文\($0)" }) ->
     @Test func 返信できないときもNGの項目は選べて返信の後に並ぶ() async throws {
         let s = try await shown(3)
         let items = try menu(s, 1).items
-        #expect(items.prefix(5).map(\.title) == ["このレスに返信", "引用して返信", "", "この ID を NG にする", "この名前を NG にする"])
+        #expect(items.prefix(8).map(\.title) == ["このレスに返信", "引用して返信", "", "この ID を NG にする", "この名前を NG にする",
+                                                  "", "アスキーアートとして表示", ""])
         // 変換中は返信できない
         s.controller.composer.body.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0),
                                                  replacementRange: NSRange(location: NSNotFound, length: 0))

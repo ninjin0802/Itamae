@@ -16,9 +16,12 @@ final class PostTextView: NSTextView {
     var moveToStart: () -> Void = {}
     /// 利用者がキーかドラッグで上へ動かした
     var userScrolledUp: () -> Void = {}
+    /// Esc を使ったら true
+    var escape: () -> Bool = { false }
 
     // ページ送りは後から動くことがあるので、キーの意味と実際の位置の両方を見る
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, escape() { return }
         let before = visibleRect.minY
         // ↑、Page Up、Home、⇧Space
         if before > 0, [126, 116, 115].contains(event.keyCode)
@@ -206,6 +209,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     let text = PostTextView(usingTextLayoutManager: true)
     let scroll: NSScrollView = PostScrollView()
     let composer: ComposeViewController
+    let find = FindBar()
     /// 列の下端のうち、書き込み欄に隠れる高さ
     private var covered: CGFloat = 0
     private(set) var popover: PostPopover?
@@ -258,12 +262,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     private var style: PostStyle?
     private(set) var ranges: [Int: NSRange] = [:]
     /// 表示する順の番号。`ranges` の位置はこの順に並ぶ
-    private var order: [Int] = []
+    private(set) var order: [Int] = []
     /// ツリーで字下げしたレスの幅
     private var indents: [Int: CGFloat] = [:]
     private var isTree = false
     /// 今の字下げを組んだときの上限
     private var builtLimit: CGFloat = 0
+    /// 右クリックで切り替えたアスキーアートの表示。開いている間だけ覚える
+    private var art: [Int: Bool] = [:]
+    private var hasArt = false
+    private var builtWidth: CGFloat = 0
     /// 新着の最初の番号
     private var firstNew: Int?
     /// ツリーで画面に見えた番号。開いている間だけ覚える
@@ -324,6 +332,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             guard let window = self?.view.window else { return false }
             return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
         }
+        find.posts = self
+        text.escape = { [weak self] in
+            guard let find = self?.find, !find.isHidden else { return false }
+            find.close()
+            return true
+        }
 
         let background = NSBox()
         background.boxType = .custom
@@ -332,7 +346,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         scroll.backgroundColor = .postPage
         placeholder.textColor = .secondaryLabelColor
 
-        let header = NSStackView(views: [tabBar, noticeBar, separator])
+        let header = NSStackView(views: [tabBar, noticeBar, separator, find])
         header.orientation = .vertical
         header.spacing = 0
         view = NSView()
@@ -361,6 +375,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tabBar.widthAnchor.constraint(equalTo: header.widthAnchor),
             noticeBar.widthAnchor.constraint(equalTo: header.widthAnchor),
+            find.widthAnchor.constraint(equalTo: header.widthAnchor),
             threadTitle.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 13),
             threadTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.inset.width),
             threadTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.inset.width),
@@ -393,6 +408,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         }
         text.extendMenu = { [weak self] menu, point in
             guard let self else { return }
+            // 返信、NG、アスキーアートの順に並べる
+            let art = artMenu(at: text.characterIndexForInsertion(at: point))
+            for item in art.isEmpty ? [] : [.separator()] + art { menu.insertItem(item, at: afterReply(menu)) }
             addNGItems(to: menu, at: point, selected: text.selectionBeforeMenu.first ?? NSRange())
             guard let link = threadLink(at: point) else { return }
             let item = NSMenuItem(title: "新しいタブで開く", action: #selector(openLinkInNewTab(_:)), keyEquivalent: "")
@@ -400,7 +418,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             item.representedObject = link
             menu.insertItem(item, at: 0)
         }
-        text.drawCards = { [weak self] in self?.drawCards(in: $0) }
+        text.drawCards = { [weak self] in
+            self?.drawCards(in: $0)
+            self?.find.drawHighlights(in: $0)
+        }
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
         text.moveToStart = { [weak self] in self?.jumpToStart() }
         text.didLayoutViewport = { [weak self] in
@@ -482,8 +503,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         resizeTask?.cancel()
         let finish = { [weak self] in
             guard let self else { return }
-            // 字下げの上限は幅で変わる
-            if isTree, !posts.isEmpty, builtLimit != indentLimit { rebuild() }
+            // 字下げの上限と、アスキーアートの縮め方は幅で変わる
+            if !posts.isEmpty, isTree && builtLimit != indentLimit || hasArt && builtWidth != textWidth { rebuild() }
             finishLayout()
             restore(resizeAnchor)
             resizeAnchor = nil
@@ -637,6 +658,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             jumpsToEnd = false
             closeViewer()
             media.reset()
+            find.close()
             posts = []
             mine = []
             ngMatched = [:]
@@ -645,6 +667,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             order = []
             indents = [:]
             seen = []
+            art = [:]
+            hasArt = false
             firstNew = nil
             divider = nil
             pointedPost = nil
@@ -713,7 +737,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             removeDivider()
             let start = text.textStorage!.length
             let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style, mine: mine,
-                                               media: media, ng: folded, hidesNG: hidesNG)
+                                               media: media, ng: folded, hidesNG: hidesNG, width: textWidth, art: art)
+            hasArt = hasArt || rendered.hasArt
             replace(NSRange(location: start, length: 0), with: rendered.text)
             ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
             order += state.posts[posts.count...].map(\.number).filter { ranges[$0] != nil }
@@ -744,6 +769,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         }
         resume = nil
         jumpsToEnd = false
+        find.refresh()
         scheduleRead()
     }
 
@@ -837,9 +863,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         }
     }
 
-    private var indentLimit: CGFloat {
-        PostRenderer.indent(depth: .max, width: text.textContainer?.size.width ?? 0)
-    }
+    private var textWidth: CGFloat { text.textContainer?.size.width ?? 0 }
+
+    private var indentLimit: CGFloat { PostRenderer.indent(depth: .max, width: textWidth) }
 
     /// 本文の全体を今の順で組み直す
     private func rebuild() {
@@ -847,6 +873,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         let rendered: RenderedThread
         indents = [:]
         builtLimit = indentLimit
+        builtWidth = textWidth
         if isTree {
             // 返信先を調べる解析と本文の組み立てで、同じ結果を使う
             let bodies = Dictionary(uniqueKeysWithValues: posts.map { ($0.number, PostBody.parse($0.rawBody)) })
@@ -857,16 +884,19 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             }
             order = rows.map(\.post.number)
             rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew,
-                                           mine: mine, media: media, ng: folded, hidesNG: hidesNG) {
+                                           mine: mine, media: media, ng: folded, hidesNG: hidesNG,
+                                           width: width, art: art) {
                 bodies[$0.number]!
             }
         } else {
             order = posts.map(\.number)
-            rendered = PostRenderer.render(posts, style: style, mine: mine, media: media, ng: folded, hidesNG: hidesNG)
+            rendered = PostRenderer.render(posts, style: style, mine: mine, media: media, ng: folded, hidesNG: hidesNG,
+                                           width: textWidth, art: art)
         }
         order.removeAll { rendered.ranges[$0] == nil }
         replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
         ranges = rendered.ranges
+        hasArt = rendered.hasArt
         divider = nil
         if !isTree { insertDivider(before: firstNew) }
     }
@@ -1342,6 +1372,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         showPopover(targets, at: first)
     }
 
+    /// 検索の一致が見えていなければ、そこへ移る
+    func reveal(_ range: NSRange) {
+        stopFollowing()
+        closePopover()
+        if let rect = rects(range).first, readable.contains(rect) { return }
+        move { [self] in rects(range).first.map { $0.minY - readable.height / 3 } }
+    }
+
     /// 文字の範囲が画面で占める四角（本文の座標）
     func rects(_ range: NSRange) -> [NSRect] {
         guard let start = location(range.location), let end = location(NSMaxRange(range)),
@@ -1354,6 +1392,33 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             return true
         }
         return rects
+    }
+
+    // MARK: - アスキーアート
+
+    /// 右クリックした位置のレスの切り替え
+    func artMenu(at index: Int) -> [NSMenuItem] {
+        // 本文の末尾より下で押したら、最後のレス
+        let at = min(index, text.textStorage!.length - 1)
+        guard let number = order.last(where: { ranges[$0]!.location <= at }),
+              folded[number] == nil, let post = posts.first(where: { $0.number == number })
+        else { return [] }
+        let item = NSMenuItem(title: "アスキーアートとして表示", action: #selector(toggleArt(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = number
+        item.state = art[number] ?? PostRenderer.isArt(post) ? .on : .off
+        return [item]
+    }
+
+    @objc private func toggleArt(_ item: NSMenuItem) {
+        guard let number = item.representedObject as? Int else { return }
+        art[number] = item.state != .on
+        closePopover()
+        let anchor = topPost()
+        rebuild()
+        finishLayout()
+        restore(anchor)
+        find.refresh()
     }
 
     // MARK: - リンクとポップアップ
@@ -1428,7 +1493,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         var area = view.convert(scroll.bounds, from: scroll)
         area.origin.y += covered
         area.size.height -= covered
-        let popover = PostPopover(posts: found, style: style, mine: mine, ng: ngMatched.filter { !revealed.contains($0.key) }, width: min(420, area.width - 16))
+        let popover = PostPopover(posts: found, style: style, mine: mine, ng: folded,
+                                  width: min(420, area.width - 16), art: art)
         let below = line.minY - area.minY - 12, above = area.maxY - line.maxY - 12
         let wanted = min(popover.fittingHeight, area.height * 0.6)
         // 下に入らず、上のほうが広ければ上に出す。元の行は隠さない
@@ -1478,7 +1544,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         rebuild()
         finishLayout()
         restore(anchor)
+        find.refresh()
         scheduleRead()
+    }
+
+    /// 返信の2項目と区切りの後
+    private func afterReply(_ menu: NSMenu) -> Int {
+        menu.items.first?.action == #selector(replyFromMenu(_:)) ? 3 : 0
     }
 
     private func addNGItems(to menu: NSMenu, at point: NSPoint, selected: NSRange) {
@@ -1491,8 +1563,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         if let word = selectedWord(selected) { entries.append(("選んだ文字を NG にする", NGEntry(.word, word))) }
         entries.removeAll { $0.1.isBlank || ngEntries.contains($0.1) }
         guard !entries.isEmpty else { return }
-        // 返信の2項目と区切りの後に置く
-        let at = menu.items.first?.action == #selector(replyFromMenu(_:)) ? 3 : 0
+        let at = afterReply(menu)
         menu.insertItem(.separator(), at: at)
         for (title, entry) in entries.reversed() {
             let item = NSMenuItem(title: title, action: #selector(addNG(_:)), keyEquivalent: "")
