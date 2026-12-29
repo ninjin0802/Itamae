@@ -99,6 +99,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private static let inset = NSSize(width: 28, height: 22)
     /// レスへ移るときに、見出しの上に残す高さ。カードの上端が少し下に見える
     private static let margin: CGFloat = 18
+    /// 浮かぶ書き込み欄の、左右と下の余白
+    private static let composerMargin: CGFloat = 12
 
     private let model: AppModel
     private let preferences: Preferences
@@ -112,7 +114,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let text = PostTextView(usingTextLayoutManager: true)
     let scroll = NSScrollView()
     let composer: ComposeViewController
-    private var scrollToBottom, scrollToComposer: NSLayoutConstraint!
+    /// 列の下端のうち、書き込み欄に隠れる高さ
+    private var covered: CGFloat = 0
     private(set) var popover: PostPopover?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -218,14 +221,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         composer.view.translatesAutoresizingMaskIntoConstraints = false
         composer.view.isHidden = true
         composer.onClose = { [weak self] in self?.closeCompose() }
+        composer.onResize = { [weak self] in self?.coverChanged() }
         view.addSubview(composer.view)
-        scrollToBottom = scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        scrollToComposer = scroll.bottomAnchor.constraint(equalTo: composer.view.topAnchor)
         NSLayoutConstraint.activate([
-            composer.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            composer.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            composer.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrollToBottom,
+            composer.view.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.composerMargin),
+            composer.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.composerMargin),
+            composer.view.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -Self.composerMargin),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             background.topAnchor.constraint(equalTo: view.topAnchor),
             background.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             background.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -347,6 +349,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         guard model.thread != nil else { return }
         setCompose(open: true)
         composer.focus()
+        view.layoutSubtreeIfNeeded()
+        coverChanged()
     }
 
     func closeCompose() {
@@ -357,10 +361,33 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private func setCompose(open: Bool) {
         closePopover()
         composer.view.isHidden = !open
-        // 同時に有効にならない順で入れ替える
-        (open ? scrollToBottom : scrollToComposer).isActive = false
-        (open ? scrollToComposer : scrollToBottom).isActive = true
+        if !open { coverChanged() }
     }
+
+    /// 欄の後ろを除いた、読める範囲（本文の座標）
+    private var readable: NSRect {
+        var rect = clip.bounds
+        rect.size.height = max(0, rect.height - covered)
+        return rect
+    }
+
+    /// 本文の下に欄の分の空きを足す。末尾を見ていれば末尾のまま、途中なら読んでいる位置を動かさない
+    private func coverChanged() {
+        let height = isComposeOpen ? composer.view.frame.height + Self.composerMargin : 0
+        guard height != covered else { return }
+        let wasAtEnd = !posts.isEmpty && isAtEnd
+        let anchor = topPost()
+        let before = clip.bounds.minY
+        covered = height
+        scroll.scrollerInsets.bottom = height
+        fitHeight()
+        if wasAtEnd { move { [self] in endTop() } } else { restore(anchor) }
+        if let openedAt, abs(openedAt - before) < 1 { self.openedAt = clip.bounds.minY }
+        scheduleRead()
+    }
+
+    // 本文の下の空きには欄の分も含むので、欄の有無で式は変わらない
+    private var isAtEnd: Bool { clip.bounds.maxY >= text.frame.height - Self.inset.height }
 
     // MARK: - 本文
 
@@ -459,7 +486,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         // 送信に成功した後は本文が空でフォーカスだけ残るので、自分のレスには付いていく
         let isTyping = (view.window?.firstResponder as? NSView)?.isDescendant(of: composer.view) == true
             && (!composer.body.string.isEmpty || composer.isComposing)
-        return clip.bounds.maxY >= text.frame.height - Self.inset.height
+        return isAtEnd
             && text.selectedRange().length == 0 && popover == nil && !(isComposeOpen && isTyping)
     }
 
@@ -478,9 +505,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
     }
 
-    /// 最後のカードが画面の下端に来る位置
+    /// 最後のカードが画面の下端（欄を開いていればその上）に来る位置
     private func endTop() -> CGFloat? {
-        order.last.flatMap(cardRect).map { ($0.maxY + Self.inset.height).rounded(.up) - clip.bounds.height }
+        order.last.flatMap(cardRect).map { ($0.maxY + Self.inset.height + covered).rounded(.up) - clip.bounds.height }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -572,8 +599,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // sizeToFit は内容が増えても高さが追いつかないことがある
     @objc private func fitHeight() {
-        setHeight(order.last.flatMap(cardRect).map { $0.maxY + Self.inset.height }
-                  ?? layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2)
+        setHeight((order.last.flatMap(cardRect).map { $0.maxY + Self.inset.height }
+                   ?? layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2) + covered)
     }
 
     private func setHeight(_ height: CGFloat) {
@@ -586,7 +613,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private func fitViewport() {
         guard !posts.isEmpty, let viewport = layout.textViewportLayoutController.viewportRange else { return }
         if let last = cards.last, last.number == order.last, offset(viewport.endLocation) >= text.textStorage!.length {
-            setHeight(last.rect.maxY + Self.inset.height)
+            setHeight(last.rect.maxY + Self.inset.height + covered)
             if clip.bounds.minY > clamped(clip.bounds.minY) { scrollTo(clip.bounds.minY) }
         } else if clip.bounds.maxY >= text.frame.height - 1 {
             // 端まで来てもまだ続くので、先へ進めるように伸ばす
@@ -869,7 +896,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func lastVisiblePost() -> Int? { visiblePosts().max() }
 
     private func visiblePosts() -> [Int] {
-        let visible = clip.bounds
+        let visible = readable
         guard visible.height > 0, let first = fragment(atY: visible.minY) else { return [] }
         var found: [Int] = []
         layout.enumerateTextLayoutFragments(from: first.rangeInElement.location) { fragment in
@@ -895,7 +922,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         guard let top = top(of: post) else { return }
         selectedPost = post
         text.needsDisplay = true
-        if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { show(post: post) }
+        if top < readable.minY || top > readable.maxY - 40 { show(post: post) }
     }
 
     /// 見出しを画面の上端の近くにする
@@ -939,7 +966,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         guard let first else { return }
         // 選んだ後にスクロールして画面の外にあれば、戻してから出す
-        if let rect = rects(first).first, !clip.bounds.intersects(rect) {
+        if let rect = rects(first).first, !readable.intersects(rect) {
             move { [self] in rects(first).first.map { $0.minY - Self.margin } }
         }
         showPopover(targets, at: first)
@@ -982,6 +1009,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     func hover(at point: NSPoint) {
+        // 欄の後ろに隠れた `>>1` には反応しない
+        if covered > 0, point.y >= readable.maxY { return }
         let index = text.characterIndexForInsertion(at: point)
         for at in [index, index - 1] where at >= 0 && at < text.textStorage!.length {
             var range = NSRange()
@@ -1004,7 +1033,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let found = posts.filter { post in targets.contains { $0.contains(post.number) } }
         guard !found.isEmpty else { return }
         let line = view.convert(anchor, from: text)
-        let area = view.convert(scroll.bounds, from: scroll)
+        var area = view.convert(scroll.bounds, from: scroll)
+        area.origin.y += covered
+        area.size.height -= covered
         let popover = PostPopover(posts: found, style: style, mine: mine, width: min(420, area.width - 16))
         let below = line.minY - area.minY - 12, above = area.maxY - line.maxY - 12
         let wanted = min(popover.fittingHeight, area.height * 0.6)

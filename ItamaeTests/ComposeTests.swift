@@ -328,7 +328,7 @@ private actor Server: HTTPTransport {
 }
 
 @MainActor struct ComposeViewTests {
-    @Test func 開くとレスの列の下に出てEscで閉じても下書きは残る() async throws {
+    @Test func 開くとレスの列の下に浮かびEscで閉じても下書きは残る() async throws {
         let c = Column(); defer { c.clean() }
         await c.f.open()
         try await c.wait { c.posts.ranges.count == 1 }
@@ -337,7 +337,10 @@ private actor Server: HTTPTransport {
         c.posts.openCompose()
         c.posts.view.layoutSubtreeIfNeeded()
         #expect(c.posts.isComposeOpen && c.window.firstResponder === c.composer.body)
-        #expect(c.posts.scroll.frame.minY >= c.composer.view.frame.maxY && c.posts.scroll.frame.height < height)
+        // レスは欄の後ろを流れるので、列の高さは変わらない
+        let frame = c.composer.view.frame
+        #expect(frame.minX == 12 && frame.minY == 12 && frame.maxX == c.posts.view.bounds.width - 12)
+        #expect(c.composer.view is NSGlassEffectView && c.posts.scroll.frame.height == height)
         #expect(!c.composer.body.isRichText && !c.composer.body.importsGraphics)
         #expect(c.composer.nameField.accessibilityLabel() == "名前")
         #expect(c.composer.mailField.accessibilityLabel() == "メール")
@@ -350,6 +353,146 @@ private actor Server: HTTPTransport {
         #expect(c.f.model.draft(for: a).message == "下書き")
         c.posts.openCompose()
         #expect(c.composer.body.string == "下書き")
+    }
+
+    /// 長いスレを開き、書き込み欄は閉じたままにする
+    private func openLong(_ c: Column, count: Int = 60) async throws {
+        await c.f.open()
+        try await c.wait { c.posts.ranges.count == 1 }
+        await c.f.server.set(datURL(a), longThread(count))
+        c.f.now += 11
+        await c.f.model.refresh()
+        try await c.wait { c.posts.ranges.count == count }
+        try await layout(c)
+    }
+
+    private func longThread(_ count: Int) -> String {
+        (1...count).map { "name<><>date<> \($0)番の本文 <>題\n" }.joined()
+    }
+
+    private func layout(_ c: Column) async throws {
+        for _ in 0..<3 {
+            c.posts.view.layoutSubtreeIfNeeded()
+            c.window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func bodyHeight(_ c: Column) -> CGFloat { c.composer.body.enclosingScrollView!.frame.height }
+
+    /// 書き込み欄の上端（本文の座標）
+    private func composerTop(_ c: Column) -> CGFloat {
+        c.posts.text.convert(c.composer.view.bounds, from: c.composer.view).minY
+    }
+
+    private func lines(_ count: Int) -> String { Array(repeating: "本文", count: count).joined(separator: "\n") }
+
+    @Test func 本文は内容に合わせて8行まで伸びて消すと戻る() async throws {
+        let c = Column(); defer { c.clean() }
+        try await c.open()
+        func height(_ text: String) async throws -> CGFloat {
+            c.type(text)
+            try await layout(c)
+            return bodyHeight(c)
+        }
+        let one = try await height("本文")
+        let three = try await height(lines(3))
+        let eight = try await height(lines(8))
+        let twenty = try await height(lines(20))
+        #expect(one < 40, "1行 \(one)")
+        #expect(three > one + 25 && eight > three + 60, "\(one) \(three) \(eight)")
+        #expect(twenty == eight, "\(eight) \(twenty)")
+        c.composer.body.selectAll(nil)
+        c.composer.body.delete(nil)
+        try await layout(c)
+        #expect(bodyHeight(c) <= one, "\(bodyHeight(c))")
+    }
+
+    @Test func 末尾では最後のカードが欄の上に収まり新着に付いていっても同じ() async throws {
+        let c = Column(); defer { c.clean() }
+        c.f.preferences.autoScroll = true
+        c.posts.reducesMotion = { true }
+        try await openLong(c)
+        c.posts.openCompose()
+        try await layout(c)
+        c.posts.jumpToEnd()
+        try await layout(c)
+        func gap(_ number: Int) -> CGFloat { composerTop(c) - (c.posts.cardRect(number)?.maxY ?? .infinity) }
+        #expect(c.posts.scroll.frame.minY == 0)
+        #expect(gap(60) >= 0 && gap(60) < 30, "\(gap(60))")
+        c.type(lines(5))
+        try await layout(c)
+        #expect(gap(60) >= 0 && gap(60) < 30, "伸びた後 \(gap(60))")
+        c.type("")
+        try await layout(c)
+        #expect(gap(60) >= 0 && gap(60) < 30, "縮んだ後 \(gap(60))")
+        await c.f.server.set(datURL(a), longThread(63))
+        c.f.now += 11
+        await c.f.model.refresh()
+        try await c.wait { c.posts.ranges.count == 63 }
+        try await layout(c)
+        #expect(gap(63) >= 0 && gap(63) < 30, "新着 \(gap(63))")
+        c.posts.closeCompose()
+        try await layout(c)
+        let blank = c.posts.scroll.contentView.bounds.maxY - c.posts.cardRect(63)!.maxY
+        #expect(abs(blank - 22) <= 1, "閉じた後 \(blank)")
+    }
+
+    @Test func 途中を読んでいるときは開閉と伸び縮みで位置が変わらない() async throws {
+        let c = Column(); defer { c.clean() }
+        try await openLong(c)
+        c.posts.select(post: 30)
+        try await layout(c)
+        func place() -> CGFloat { c.posts.top(of: 30)! - c.posts.scroll.contentView.bounds.minY }
+        let start = place()
+        c.posts.openCompose()
+        try await layout(c)
+        #expect(abs(place() - start) < 1, "開く")
+        c.type(lines(8))
+        try await layout(c)
+        #expect(abs(place() - start) < 1, "伸びる")
+        c.type("")
+        try await layout(c)
+        #expect(abs(place() - start) < 1, "縮む")
+        c.posts.closeCompose()
+        try await layout(c)
+        #expect(abs(place() - start) < 1, "閉じる")
+    }
+
+    @Test func 状況の文は出るときだけ場所を取る() async throws {
+        let c = Column(); defer { c.clean() }
+        try await c.open()
+        c.type("本文")
+        try await layout(c)
+        let height = c.composer.view.frame.height
+        #expect(c.composer.statusScroll.isHidden && height < 90, "\(height)")
+        await c.f.server.set(postURL, failure)
+        c.composer.submit()
+        try await c.wait { !c.composer.statusScroll.isHidden && c.composer.status.string.hasPrefix("ＥＲＲＯＲ") }
+        try await layout(c)
+        // 理由の2行がすべて見える
+        #expect(c.composer.statusScroll.frame.height >= 30, "\(c.composer.statusScroll.frame.height)")
+        #expect(c.composer.view.frame.height >= height + 30)
+        c.type("書き直し")
+        #expect(c.composer.sendButton.isEnabled)
+        #expect(c.composer.sendButton.accessibilityLabel() == "送信")
+    }
+
+    @Test func 欄の後ろに隠れたレスは既読にしない() async throws {
+        let c = Column(); defer { c.clean() }
+        c.posts.readWait = {}
+        try await openLong(c)
+        c.posts.openCompose()
+        try await layout(c)
+        c.posts.select(post: 30)
+        try await layout(c)
+        // 30番の見出しを、欄の上端のすぐ下に置く
+        let clip = c.posts.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: c.posts.top(of: 30)! - (composerTop(c) - clip.bounds.minY) - 4))
+        c.posts.scroll.reflectScrolledClipView(clip)
+        try await layout(c)
+        #expect(c.posts.top(of: 30)! > composerTop(c) && c.posts.top(of: 30)! < clip.bounds.maxY)
+        #expect(c.posts.lastVisiblePost() == 29)
     }
 
     @Test func 下書きはスレごとに入れ替わる() async throws {

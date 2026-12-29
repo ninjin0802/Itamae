@@ -19,12 +19,16 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
     let mailField = NSTextField()
     let sendButton = NSButton()
     private let spinner = NSProgressIndicator()
+    private let placeholder = NSTextField(labelWithString: "本文を入力")
+    private var bodyHeight, statusHeight: NSLayoutConstraint!
     private let bodyScroll = NSTextView.scrollableTextView()
     let statusScroll = NSTextView.scrollableTextView()
     var body: NSTextView { bodyScroll.documentView as! NSTextView }
     var status: NSTextView { statusScroll.documentView as! NSTextView }
 
     var onClose: () -> Void = {}
+    /// 欄の高さが変わったかもしれないときに呼ぶ
+    var onResize: () -> Void = {}
     var present: (NSWindow, ConfirmSheet) -> Void = { $0.beginSheet($1) }
     var announce: (String) -> Void = { message in
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -44,23 +48,29 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
     required init?(coder: NSCoder) { fatalError("xib は使わない") }
 
     override func loadView() {
-        let line = NSBox()
-        line.boxType = .separator
         for (field, name) in [(nameField, "名前"), (mailField, "メール")] {
             field.placeholderString = name
             field.setAccessibilityLabel(name)
             field.delegate = self
+            field.isBordered = false
+            field.drawsBackground = false
+            field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             field.cell?.isScrollable = true
             field.cell?.wraps = false
         }
+        let line = NSBox()
+        line.boxType = .separator
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "書き込み欄を閉じる")!,
                              target: self, action: #selector(closeClicked))
         close.isBordered = false
 
-        bodyScroll.borderType = .bezelBorder
+        bodyScroll.borderType = .noBorder
+        bodyScroll.drawsBackground = false
+        bodyScroll.autohidesScrollers = true
+        body.drawsBackground = false
         body.delegate = self
         body.font = .systemFont(ofSize: 13)
-        body.textContainerInset = NSSize(width: 3, height: 5)
+        body.textContainerInset = NSSize(width: 0, height: 6)
         body.isRichText = false
         body.importsGraphics = false
         body.allowsUndo = true
@@ -69,6 +79,10 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         body.isAutomaticDashSubstitutionEnabled = false
         body.isAutomaticTextReplacementEnabled = false
         body.setAccessibilityLabel("本文")
+        body.setAccessibilityPlaceholderValue("本文を入力")
+        placeholder.font = body.font
+        placeholder.textColor = .placeholderTextColor
+        placeholder.setAccessibilityElement(false)
 
         statusScroll.drawsBackground = false
         statusScroll.autohidesScrollers = true
@@ -84,8 +98,11 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         spinner.setAccessibilityLabel("送信中")
-        sendButton.title = "送信"
+        sendButton.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "送信")
+        sendButton.imagePosition = .imageOnly
         sendButton.bezelStyle = .push
+        sendButton.borderShape = .circle
+        sendButton.setAccessibilityLabel("送信")
         sendButton.target = self
         sendButton.action = #selector(submit)
 
@@ -93,39 +110,90 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         mailField.nextKeyView = body
         body.nextKeyView = sendButton
 
-        view = NSView()
-        for child in [line, nameField, mailField, close, bodyScroll, statusScroll, spinner, sendButton] {
+        let content = NSView()
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 16
+        glass.contentView = content
+        view = glass
+        content.translatesAutoresizingMaskIntoConstraints = false
+        // 本文の欄の後ろに置き、クリックは本文の欄が受ける
+        for child in [nameField, line, mailField, close, placeholder, bodyScroll, statusScroll, spinner, sendButton] {
             child.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(child)
+            content.addSubview(child)
         }
+        bodyHeight = bodyScroll.heightAnchor.constraint(equalToConstant: 28)
+        statusHeight = statusScroll.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            line.topAnchor.constraint(equalTo: view.topAnchor),
-            line.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            nameField.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 10),
-            nameField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            mailField.leadingAnchor.constraint(equalTo: nameField.trailingAnchor, constant: 8),
+            content.topAnchor.constraint(equalTo: glass.topAnchor),
+            content.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            nameField.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            nameField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            line.leadingAnchor.constraint(equalTo: nameField.trailingAnchor, constant: 8),
+            line.widthAnchor.constraint(equalToConstant: 1),
+            line.heightAnchor.constraint(equalToConstant: 12),
+            line.centerYAnchor.constraint(equalTo: nameField.centerYAnchor),
+            mailField.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 8),
             mailField.firstBaselineAnchor.constraint(equalTo: nameField.firstBaselineAnchor),
             mailField.widthAnchor.constraint(equalToConstant: 120),
             close.leadingAnchor.constraint(equalTo: mailField.trailingAnchor, constant: 8),
-            close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            close.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             close.centerYAnchor.constraint(equalTo: nameField.centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 16),
-            bodyScroll.topAnchor.constraint(equalTo: nameField.bottomAnchor, constant: 8),
-            bodyScroll.leadingAnchor.constraint(equalTo: nameField.leadingAnchor),
-            bodyScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
-            bodyScroll.heightAnchor.constraint(equalToConstant: 96),
-            statusScroll.topAnchor.constraint(equalTo: bodyScroll.bottomAnchor, constant: 8),
-            statusScroll.leadingAnchor.constraint(equalTo: nameField.leadingAnchor),
-            statusScroll.heightAnchor.constraint(equalToConstant: 64),
-            statusScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
-            spinner.leadingAnchor.constraint(equalTo: statusScroll.trailingAnchor, constant: 8),
+            bodyScroll.topAnchor.constraint(equalTo: nameField.bottomAnchor, constant: 4),
+            // 本文の欄は行の左右に 5 pt の余白を持つので、名前の文字にそろえる
+            bodyScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 11),
+            bodyScroll.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -4),
+            bodyHeight,
+            placeholder.leadingAnchor.constraint(equalTo: nameField.leadingAnchor),
+            placeholder.topAnchor.constraint(equalTo: bodyScroll.topAnchor, constant: 6),
+            spinner.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -6),
             spinner.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
-            sendButton.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 8),
-            sendButton.trailingAnchor.constraint(equalTo: bodyScroll.trailingAnchor),
-            sendButton.topAnchor.constraint(equalTo: statusScroll.topAnchor),
+            sendButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
+            sendButton.bottomAnchor.constraint(equalTo: bodyScroll.bottomAnchor),
+            sendButton.widthAnchor.constraint(equalToConstant: 28),
+            sendButton.heightAnchor.constraint(equalToConstant: 28),
+            statusScroll.topAnchor.constraint(equalTo: bodyScroll.bottomAnchor),
+            statusScroll.leadingAnchor.constraint(equalTo: bodyScroll.leadingAnchor),
+            statusScroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            statusScroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            statusHeight,
         ])
-        sendButton.setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    // 幅が変わると行の折り返しも変わる
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        fit()
+        onResize()
+    }
+
+    /// 本文と状況の欄の高さを内容に合わせる。本文は8行まで、状況は 64 pt まで
+    private func fit() {
+        placeholder.isHidden = !body.string.isEmpty
+        let inset = body.textContainerInset.height * 2
+        let text = max(height(of: body, lines: 8), ceil(NSLayoutManager().defaultLineHeight(for: body.font!)))
+        if bodyHeight.constant != text + inset {
+            bodyHeight.constant = text + inset
+            body.scrollRangeToVisible(body.selectedRange())
+        }
+        let message = statusScroll.isHidden ? 0 : min(64, height(of: status, lines: .max))
+        if statusHeight.constant != message { statusHeight.constant = message }
+    }
+
+    private func height(of textView: NSTextView, lines limit: Int) -> CGFloat {
+        guard let layout = textView.textLayoutManager else { return 0 }
+        var count = 0, bottom: CGFloat = 0
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location,
+                                            options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+            for line in fragment.textLineFragments where count < limit {
+                count += 1
+                bottom = fragment.layoutFragmentFrame.minY + line.typographicBounds.maxY
+            }
+            return count < limit
+        }
+        return ceil(bottom)
     }
 
     override func viewDidLoad() {
@@ -268,6 +336,8 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         }
         if model.posting == .sending { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         sendButton.isEnabled = blockedReason == nil
+        sendButton.bezelColor = sendButton.isEnabled ? .controlAccentColor : nil
+        fit()
         sendButton.setAccessibilityHelp(blockedReason)
     }
 
