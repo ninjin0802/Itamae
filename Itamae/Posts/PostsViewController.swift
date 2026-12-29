@@ -1120,8 +1120,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         min(max(0, y), max(0, text.frame.height - clip.bounds.height))
     }
 
+    /// 画素の間へ送ると、幅が変わったときに AppKit がずらし、読んでいる位置を覚え違える
+    private func aligned(_ y: CGFloat) -> CGFloat {
+        let scale = view.window?.backingScaleFactor ?? 1
+        return (clamped(y) * scale).rounded() / scale
+    }
+
     private func scrollTo(_ y: CGFloat) {
-        clip.scroll(to: NSPoint(x: 0, y: clamped(y)))
+        clip.scroll(to: NSPoint(x: 0, y: aligned(y)))
         scroll.reflectScrolledClipView(clip)
     }
 
@@ -1136,7 +1142,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             scrollTo(y)
             layout.textViewportLayoutController.layoutViewport()
             fitViewport()
-            guard let now = target(), abs(clamped(now) - clip.bounds.minY) >= 0.5 else { return }
+            guard let now = target(), abs(aligned(now) - clip.bounds.minY) >= 0.5 else { return }
         }
     }
 

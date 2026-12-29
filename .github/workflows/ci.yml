@@ -20,6 +20,4 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: xcodebuild test -project Itamae.xcodeproj -scheme Itamae -destination 'platform=macOS' -only-testing:ItamaeTests/MediaTests
-      - if: always()
-        run: xcodebuild test -project Itamae.xcodeproj -scheme Itamae -destination 'platform=macOS'
+      - run: xcodebuild test -project Itamae.xcodeproj -scheme Itamae -destination 'platform=macOS'

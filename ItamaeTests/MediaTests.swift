@@ -96,6 +96,8 @@ private func gif(_ side: Int, _ frames: Int) -> Data {
 private let known = "https://i.imgur.com/AbC1234.jpg"
 private let other = "https://example.com/a.png"
 
+private struct Weak { weak var image: CGImage? }
+
 private func footprint() -> Int {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -425,7 +427,8 @@ private func footprint() -> Int {
         // 開いた直後に作る枠は、見えている付近だけ
         #expect(views(s).count < 20)
         let before = footprint()
-        var most = 0, peak = 0, made = 0, y: CGFloat = 0
+        var most = 0, peak = 0, made = 0, kept = 0, y: CGFloat = 0
+        var seen: [Weak] = []
         while y < s.controller.text.frame.height {
             s.scroll(to: y)
             let visible = s.controller.scroll.contentView.bounds
@@ -443,13 +446,18 @@ private func footprint() -> Int {
             most = max(most, all.filter { $0.picture != nil }.count)
             made = max(made, all.count)
             peak = max(peak, footprint())
+            for image in all.compactMap(\.picture) where !seen.contains(where: { $0.image === image }) {
+                seen.append(Weak(image: image))
+            }
+            kept = max(kept, seen.compactMap(\.image).reduce(0) { $0 + $1.bytesPerRow * $1.height })
             // 画面1枚分ずつ送れば、すき間なく全部が一度は見える
             y += s.height
         }
         print("画像200枚: 同時に持つ画像は最大 \(most) 枚、枠は最大 \(made) 個、メモリは最大 \(peak / 1_048_576) MB（開いた直後 \(before / 1_048_576) MB）")
         #expect(Set(FakeMedia.urls).count == 200)
-        // ほかのテストと同じプロセスで測るので、増えた分で見る（200枚を持ち続けると 180 MB 増える）
-        #expect(most <= 8 && peak - before < 100 * 1_048_576)
+        // プロセス全体の増え方には並列のほかのテストの分が入るので、この画面で作った画像の残りを数える（200枚で 180 MB）
+        #expect(seen.count >= 200)
+        #expect(most <= 8 && kept < 100 * 1_048_576, "同時に \(most) 枚、残った画像は最大 \(kept / 1_048_576) MB")
         #expect(s.controller.media.allViews.filter { $0.picture != nil }.count <= 8)
     }
 
