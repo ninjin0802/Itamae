@@ -174,6 +174,13 @@ import UserNotifications
             return item
         }
         func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt16(key))!) }
+        let positions = NSMenuItem(title: "スレ一覧の位置", action: nil, keyEquivalent: "")
+        positions.submenu = NSMenu(title: positions.title)
+        for (index, position) in MainWindowController.positions.enumerated() {
+            let entry = item(position.1, #selector(MainWindowController.selectThreadListPosition(_:)), "")
+            entry.tag = index
+            positions.submenu?.addItem(entry)
+        }
         add("いたまえ", [
             item("いたまえについて", #selector(openAbout(_:)), ""),
             item("新しい版を確かめる…", #selector(openReleases(_:)), ""),
@@ -213,6 +220,7 @@ import UserNotifications
         ])
         add("表示", [
             item("板一覧を隠す", #selector(MainWindowController.toggleBoards(_:)), "s", [.command, .control]),
+            positions,
             .separator(),
             item("ツリーで表示", #selector(MainWindowController.toggleTree(_:)), "T"),
             .separator(),

@@ -38,6 +38,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
 
+    static let positions: [(Preferences.ThreadListPosition, String)] = [(.left, "左"), (.top, "上"), (.right, "右"), (.bottom, "下")]
+
     /// 添字 0 が降順、1 が昇順
     static func directions(_ sort: ThreadSort) -> [String] {
         sort == .number ? ["降順（板の上から）", "昇順（板の下から）"] : ["降順（多い順）", "昇順（少ない順）"]
@@ -55,7 +57,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     var presentSearch: (NSWindow, NSWindow) -> Void = { $0.beginSheet($1) }
     let titleSearch: TitleSearchSheet
     var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
+    private let content: ContentSplitViewController
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
+    // 並べ方で出し入れするので、打った言葉が残るように1つを使い回す
+    private let search = NSSearchToolbarItem(itemIdentifier: Item.search)
     private let autoRefresh, listRefresh: AutoRefresh
     private let refreshButton = NSButton()
     private let followButton = NSButton()
@@ -76,11 +81,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 170
-        let threadsItem = NSSplitViewItem(contentListWithViewController: threadList)
-        threadsItem.minimumThickness = 260
-        let postsItem = NSSplitViewItem(viewController: posts)
-        postsItem.minimumThickness = 380
-        split.splitViewItems = [sidebarItem, threadsItem, postsItem]
+        content = ContentSplitViewController(threads: threadList, posts: posts, defaults: defaults)
+        split.splitViewItems = [sidebarItem, NSSplitViewItem(viewController: content)]
+        // 前の版は 3 つの列をまとめて保存していた
+        let old = (UserDefaults.standard.stringArray(forKey: "NSSplitView Subview Frames MainSplit") ?? [])
+            .compactMap { Double($0.split(separator: ",").dropFirst(2).first?.trimmingCharacters(in: .whitespaces) ?? "") }
 
         let window = MainWindow(contentViewController: split)
         window.title = "いたまえ"
@@ -92,9 +97,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         // 見本の幅を初期値にする。保存された幅があれば、名前を付けた時点でそちらになる
         window.layoutIfNeeded()
         split.splitView.setPosition(190, ofDividerAt: 0)
-        split.splitView.setPosition(500, ofDividerAt: 1)
         split.splitView.autosaveName = "MainSplit"
         window.setFrameAutosaveName("Main")
+        if old.count == 3 {
+            split.splitView.setPosition(old[0], ofDividerAt: 0)
+            content.inherit(width: old[1])
+        }
         super.init(window: window)
 
         window.delegate = self
@@ -155,6 +163,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             }
         }
 
+        search.searchField.placeholderString = "スレを検索"
+        search.searchField.sendsSearchStringImmediately = true
+        search.searchField.target = self
+        search.searchField.action = #selector(filterThreads(_:))
+        search.preferredWidthForSearchField = 220
+        Task { [weak self, preferences] in
+            for await position in Observations({ preferences.threadListPosition }) {
+                guard let self else { return }
+                arrange(position)
+            }
+        }
+
         mode.label = "表示の順"
         mode.target = self
         mode.action = #selector(selectMode(_:))
@@ -167,11 +187,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         // 最初の観測を待たずに、覚えている側を選んでおく
         mode.selectedIndex = preferences.showsTree ? 1 : 0
 
-        let toolbar = NSToolbar(identifier: "Main")
+        // 同じ名前のツールバーは、項目の出し入れがほかのウインドウにも及ぶ
+        let toolbar = NSToolbar(identifier: "Main-\(UUID().uuidString)")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
         window.toolbarStyle = .unified
+        // ツールバーで上の安全域が決まってから置く。先に置くと、上下の境目がその分ずれる
+        window.layoutIfNeeded()
+        content.arrange(preferences.threadListPosition)
 
         progress.label = "読み込み中"
         let spinner = NSProgressIndicator()
@@ -229,13 +253,52 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     // MARK: - ツールバー
 
+    // 区切りは左右に並べたときだけ。右に置いたスレ一覧のボタンは、区切りの右に回す
+    private func identifiers(_ position: Preferences.ThreadListPosition) -> [NSToolbarItem.Identifier] {
+        let threads = [Item.sort, Item.newThread, Item.searchAll, Item.search]
+        let post = [.flexibleSpace, Item.progress, Item.autoRefresh, Item.autoScroll, Item.mode, Item.compose]
+        let columns: [NSToolbarItem.Identifier] = switch position {
+        case .left: threads + [Item.posts] + post
+        case .right: post + [Item.posts] + threads
+        case .top, .bottom: threads + post
+        }
+        return [.toggleSidebar, .sidebarTrackingSeparator] + columns
+    }
+
+    private func arrange(_ position: Preferences.ThreadListPosition) {
+        guard content.position != position, let toolbar = window?.toolbar else { return }
+        // 区切りは縦の分割にしか付けられないので、向きを変える前に外す
+        if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Item.posts }) { toolbar.removeItem(at: index) }
+        // 行の高さと上の余白が変わるので、スレ一覧は先頭の行で読んでいる所を覚える
+        let table = threadList.table, clip = table.enclosingScrollView?.contentView
+        let edge = clip.map { $0.bounds.minY + $0.contentInsets.top } ?? 0
+        let top = table.row(at: NSPoint(x: 1, y: edge + 1))
+        let gap = top < 0 ? 0 : table.rect(ofRow: top).minY - edge
+        content.arrange(position)
+        if let clip, top >= 0 {
+            table.scroll(NSPoint(x: 0, y: table.rect(ofRow: top).minY - gap - clip.contentInsets.top))
+        }
+        // 高さが変わると末尾から離れるので、追いかけていれば戻る
+        if posts.isFollowing {
+            posts.view.layoutSubtreeIfNeeded()
+            posts.follow()
+        }
+        for (index, identifier) in identifiers(position).enumerated() {
+            let items = toolbar.items
+            if index < items.count, items[index].itemIdentifier == identifier { continue }
+            if let old = items.indices.first(where: { $0 > index && items[$0].itemIdentifier == identifier }) {
+                toolbar.removeItem(at: old)
+            }
+            toolbar.insertItem(withItemIdentifier: identifier, at: index)
+        }
+    }
+
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, Item.sort, Item.newThread, Item.searchAll, Item.search, Item.posts, .flexibleSpace, Item.progress,
-         Item.autoRefresh, Item.autoScroll, Item.mode, Item.compose]
+        identifiers(preferences.threadListPosition)
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        identifiers(.left)
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
@@ -279,15 +342,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             item.action = #selector(searchAllThreads(_:))
             return item
         case Item.search:
-            let item = NSSearchToolbarItem(itemIdentifier: identifier)
-            item.searchField.placeholderString = "スレを検索"
-            item.searchField.sendsSearchStringImmediately = true
-            item.searchField.target = self
-            item.searchField.action = #selector(filterThreads(_:))
-            item.preferredWidthForSearchField = 220
-            return item
+            return search
         case Item.posts:
-            return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split.splitView, dividerIndex: 1)
+            return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: content.splitView, dividerIndex: 0)
         case Item.progress:
             return progress
         case Item.mode:
@@ -430,6 +487,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     // MARK: - メニュー
 
+    @objc func selectThreadListPosition(_ sender: NSMenuItem) {
+        preferences.threadListPosition = Self.positions[sender.tag].0
+    }
+
     @objc private func sortThreads(_ sender: NSMenuItem) {
         preferences.threadSort = Self.sorts[sender.tag].0
     }
@@ -526,6 +587,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         }
         if item.action == #selector(toggleBoards(_:)) {
             item.title = split.splitViewItems[0].isCollapsed ? "板一覧を表示" : "板一覧を隠す"
+        }
+        if item.action == #selector(selectThreadListPosition(_:)) {
+            item.state = preferences.threadListPosition == Self.positions[item.tag].0 ? .on : .off
         }
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
         if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }
