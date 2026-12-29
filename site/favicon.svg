@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<!-- 16px で読めるよう、のれんを枠いっぱいにして >> だけにする -->
+<path fill="#2456a8" d="M1 4H31V30Q23.5 33 17 30V23H15V30Q8.5 33 1 30Z"/>
+<rect y="1" width="32" height="5" rx="2" fill="#b06a2c"/>
+<path fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M7 10.500L13 16.500L7 22.500M19 10.500L25 16.500L19 22.500"/>
+</svg>
