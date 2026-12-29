@@ -7,6 +7,17 @@ private let cardPadding = NSSize(width: 16, height: 12)
 /// カードを文字の後ろに描くため、背景の描画に足す
 final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
+    var didLayoutViewport: () -> Void = {}
+
+    // 公開されたのは macOS 27 からなので、26 では親にあるときだけ呼ぶ
+    override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
+        let selector = #selector(NSTextViewportLayoutControllerDelegate.textViewportLayoutControllerDidLayout(_:))
+        if let method = class_getInstanceMethod(NSTextView.self, selector) {
+            typealias Function = @convention(c) (AnyObject, Selector, NSTextViewportLayoutController) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Function.self)(self, selector, controller)
+        }
+        didLayoutViewport()
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -118,10 +129,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
-    /// カードの位置。描くときの TextKit は配置を持たないことがあるので、配置し終えた直後に測って覚える
-    private var cards: [Int: NSRect] = [:]
-    /// 幅を変えている途中で、覚えた位置が古い
-    private var isResizing = false
+    /// 画面に出ている文字の配置から取ったカード。表示の順に並ぶ
+    private(set) var cards: [Card] = []
 
     init(model: AppModel, preferences: Preferences) {
         self.model = model
@@ -211,6 +220,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.isRichText = false
         text.backgroundColor = .postPage
         text.drawCards = { [weak self] in self?.drawCards(in: $0) }
+        text.didLayoutViewport = { [weak self] in self?.placeCards() }
         text.textContainerInset = Self.inset
         text.textContainer?.lineFragmentPadding = 0
         text.textContainer?.widthTracksTextView = false
@@ -272,11 +282,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         resizeAnchor = anchor
         closePopover()
         container.size = NSSize(width: width, height: 0)
-        isResizing = true
         resizeTask?.cancel()
         let finish = { [weak self] in
             guard let self else { return }
-            isResizing = false
             // 字下げの上限は幅で変わる
             if isTree, !posts.isEmpty, builtLimit != indentLimit { rebuild() }
             finishLayout()
@@ -495,8 +503,6 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private func finishLayout() {
         layout.ensureLayout(for: layout.documentRange)
         fitHeight()
-        cards = [:]
-        for number in order { cards[number] = measureCard(number) }
         text.needsDisplay = true
     }
 
@@ -537,6 +543,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         ranges[number].flatMap { lineTop($0.location) }
     }
 
+    /// 移る先の位置。TextKit は画面の外の配置を捨てることがあるので、なければ全体を置き直す
+    private func targetTop(_ number: Int) -> CGFloat? {
+        if top(of: number) == nil { finishLayout() }
+        return top(of: number)
+    }
+
     private func dividerTop() -> CGFloat {
         guard let number = divider, let at = ranges[number]?.location, let style,
               let top = lineTop(at - PostRenderer.divider(style: style).length)
@@ -570,18 +582,59 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // MARK: - カード
 
-    /// レス1つを囲むカード（本文の座標）
-    func cardRect(_ number: Int) -> NSRect? {
-        isResizing ? measureCard(number) : cards[number]
+    struct Card: Equatable {
+        let number: Int
+        var rect: NSRect
     }
 
-    private func measureCard(_ number: Int) -> NSRect? {
+    /// レス1つを囲むカード（本文の座標）
+    func cardRect(_ number: Int) -> NSRect? {
         guard let range = ranges[number], let top = top(of: number), let bottom = lineBottom(NSMaxRange(range) - 1)
         else { return nil }
+        return cardRect(number, top: top, bottom: bottom)
+    }
+
+    private func cardRect(_ number: Int, top: CGFloat, bottom: CGFloat) -> NSRect {
         let indent = indents[number] ?? 0
         return NSRect(x: Self.inset.width - cardPadding.width + indent, y: top - cardPadding.height,
                       width: (text.textContainer?.size.width ?? 0) + cardPadding.width * 2 - indent,
                       height: bottom - top + cardPadding.height * 2)
+    }
+
+    // TextKit は後から画面の外の高さを見積もり直して文字を動かすので、画面に置いた断片から取り直す
+    private func placeCards() {
+        var found: [Card] = []
+        if !posts.isEmpty, let viewport = layout.textViewportLayoutController.viewportRange {
+            let end = offset(viewport.endLocation), origin = text.textContainerOrigin.y
+            // 画面の外へ続くレスは、角が見えない所まで伸ばす
+            let beyond: CGFloat = 1000
+            layout.enumerateTextLayoutFragments(from: viewport.location) { fragment in
+                let start = self.offset(fragment.rangeInElement.location)
+                guard start < end else { return false }
+                let index = self.firstIndex { NSMaxRange($0) <= start }
+                guard index < self.order.count else { return false }
+                let number = self.order[index], range = self.ranges[number]!
+                let lines = fragment.textLineFragments.filter { $0.characterRange.length > 0 }
+                // 境目の線は、どのレスにも入らない
+                guard start >= range.location, let first = lines.first, let last = lines.last else { return true }
+                let y = fragment.layoutFragmentFrame.minY + origin
+                let top = y + first.typographicBounds.minY, bottom = y + last.typographicBounds.maxY
+                if found.last?.number == number {
+                    let rect = found[found.count - 1].rect
+                    found[found.count - 1].rect.size.height = bottom + cardPadding.height - rect.minY
+                } else {
+                    found.append(Card(number: number, rect: self.cardRect(
+                        number, top: start > range.location ? top - beyond : top, bottom: bottom)))
+                }
+                let next = self.offset(fragment.rangeInElement.endLocation)
+                if next >= end, next < NSMaxRange(range) { found[found.count - 1].rect.size.height += beyond }
+                return true
+            }
+        }
+        guard found != cards else { return }
+        cards = found
+        // 描画の途中で呼ばれることがあるので、描き直しは後で頼む
+        Task { [text] in text.needsDisplay = true }
     }
 
     /// `offset` の文字がある行の下端
@@ -597,28 +650,15 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // 描く範囲にあるカードだけを描く。レスごとのビューは作らない
     private func drawCards(in rect: NSRect) {
-        let start: Int
-        if isResizing {
-            // カードは段落より少し下まで伸びるので、上に余裕を持って探し始める
-            guard let first = fragment(atY: rect.minY - 40) else { return }
-            let at = offset(first.rangeInElement.location)
-            start = firstIndex { NSMaxRange($0) <= at }
-        } else {
-            var low = 0, high = order.count
-            while low < high {
-                let middle = (low + high) / 2
-                if cards[order[middle]].map({ $0.maxY < rect.minY }) == true { low = middle + 1 } else { high = middle }
-            }
-            start = low
-        }
         // separatorColor は薄いので、コントラストを上げる設定では濃い色にする
         let border: NSColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .secondaryLabelColor : .separatorColor
-        for index in start..<order.count {
-            let number = order[index]
-            // 縦線はカードの上の間にも引くので、その分だけ先まで見る
-            guard let card = cardRect(number), card.minY - 12 < rect.maxY else { break }
+        for (index, placed) in cards.enumerated() {
+            let number = placed.number, card = placed.rect
+            // 縦線はカードの上の間にも引くので、その分だけ広く見る
+            guard card.maxY >= rect.minY, card.minY - 12 < rect.maxY else { continue }
             if indents[number] != nil {
-                let top = index > 0 ? cardRect(order[index - 1])?.maxY ?? card.minY : card.minY
+                // 1つ前が画面の外なら、カードの間の分だけ上へ引く
+                let top = index > 0 ? cards[index - 1].rect.maxY : card.minY - 10
                 border.setFill()
                 // 段ごとに、親とのつながりを示す線を引く
                 var x = Self.inset.width - cardPadding.width + 8
@@ -702,13 +742,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     // MARK: - 操作
 
     func select(post: Int) {
-        guard ranges[post] != nil, let top = top(of: post) else { return }
+        guard ranges[post] != nil, let top = targetTop(post) else { return }
         selectedPost = post
         text.needsDisplay = true
         if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { scrollTo(top - Self.margin) }
     }
 
     func jumpToFirstUnread() {
+        finishLayout()
         guard isTree else {
             if divider != nil { scrollTo(dividerTop()) }
             return
@@ -762,7 +803,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let attributes = text.textStorage!.attributes(at: charIndex, effectiveRange: nil)
         if let anchor = attributes[.postAnchor] as? ClosedRange<Int> {
-            if let top = top(of: anchor.lowerBound) { scrollTo(top - Self.margin) }
+            if let top = targetTop(anchor.lowerBound) { scrollTo(top - Self.margin) }
         } else if let thread = attributes[.postThread] as? ThreadLink {
             Task.immediate { await model.open(thread) }
         } else if let url = attributes[.postLink] as? URL, ["http", "https"].contains(url.scheme?.lowercased()) {
