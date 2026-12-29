@@ -8,8 +8,8 @@
 /* JavaScript や WebGL が無いときののれん */
 .nr-static{position:absolute;left:0;right:0;top:0;height:var(--val);z-index:40;pointer-events:none;border-top:11px solid #7a4a24;filter:drop-shadow(0 6px 5px #0004);
   background:repeating-linear-gradient(90deg,#0000 0,#0005 2.5%,#fff2 5%,#0003 8%,#0000 11%),
-    repeating-linear-gradient(90deg,#0000 0 3px,var(--cloth) 3px calc(16.666vw - 3px),#0000 calc(16.666vw - 3px) 16.666vw);
-  -webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(16.666vw - 3px),#0000 calc(16.666vw - 3px) 16.666vw);mask:repeating-linear-gradient(90deg,#000 0 calc(16.666vw - 3px),#0000 calc(16.666vw - 3px) 16.666vw);border-radius:0 0 3px 3px}
+    repeating-linear-gradient(90deg,#0000 0 3px,var(--cloth) 3px calc(25vw - 3px),#0000 calc(25vw - 3px) 25vw);
+  -webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(25vw - 3px),#0000 calc(25vw - 3px) 25vw);mask:repeating-linear-gradient(90deg,#000 0 calc(25vw - 3px),#0000 calc(25vw - 3px) 25vw);border-radius:0 0 3px 3px}
 .nr-on .nr-static{display:none}
 [hidden]{display:none!important}
 *{box-sizing:border-box;min-width:0}
