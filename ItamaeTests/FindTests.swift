@@ -46,6 +46,18 @@ private func findBody(_ number: Int) -> String {
         #expect(search(s, "") == "")
     }
 
+    @Test func 欄は上の境目から離れ開いても読む位置がずれない() async throws {
+        let s = try await opened(); defer { s.clean() }
+        s.controller.scroll.contentView.scroll(to: NSPoint(x: 0, y: 300))
+        let y = s.y
+        s.controller.find.open()
+        s.controller.view.layoutSubtreeIfNeeded()
+        let bar = s.controller.find.convert(s.controller.find.bounds, to: s.controller.view)
+        let field = s.controller.find.field.convert(s.controller.find.field.bounds, to: s.controller.view)
+        #expect(bar.maxY - field.maxY >= 8 && field.minY - bar.minY >= 6, "\(bar) \(field)")
+        #expect(abs(s.y - y) < 1)
+    }
+
     @Test func 探すのは本文と名前とIDだけ() async throws {
         let s = try await opened(); defer { s.clean() }
         #expect(search(s, "名無し").hasSuffix("/40"))

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<!-- 16px で読めるよう >> だけにする。棒は布より張り出し、切れ目は短く2本（短パンに見えないように） -->
+<path fill="#2456a8" d="M3 6H29V29Q25.5 31 22 29V23H20V29Q16 31 12 29V23H10V29Q6.5 31 3 29Z"/>
+<rect y="2" width="32" height="4" rx="2" fill="#b06a2c"/>
+<path fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M8 9.5L14 15.5L8 21.5M18 9.5L24 15.5L18 21.5"/>
+</svg>

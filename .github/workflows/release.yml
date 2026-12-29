@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    container: swift:6.4.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: swift test --package-path ItamaeCore
+
+  app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: タグが main のコミットを指し、CHANGELOG に版の節があることを確かめる
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD origin/main || { echo "中止: ${GITHUB_REF_NAME} は main に含まれません" >&2; exit 1; }
+          grep -q "^## ${GITHUB_REF_NAME#v} " CHANGELOG.md || { echo "中止: CHANGELOG.md に ${GITHUB_REF_NAME#v} の節がありません" >&2; exit 1; }
+      - run: xcodebuild test -project Itamae.xcodeproj -scheme Itamae -destination 'platform=macOS'
+
+  draft:
+    needs: [core, app]
+    runs-on: macos-26
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # checkout はタグの push で、注釈付きタグを軽量タグとして置くことがある
+      - run: git fetch --force --no-tags origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+      - name: 同じタグの Release（下書きも）がないことを確かめる
+        run: |
+          released=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[].tag_name')
+          if grep -qxF "${GITHUB_REF_NAME}" <<<"${released}"; then
+            echo "中止: ${GITHUB_REF_NAME} の Release が既にあります" >&2
+            exit 1
+          fi
+      - run: scripts/release.sh
+      - name: 下書きを作る
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          dmg="Itamae-${version}.dmg"
+          shasum -a 256 "${dmg}" > "${dmg}.sha256"
+          notes="${RUNNER_TEMP}/notes.md"
+          {
+            awk -v v="${version}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md
+            cat <<'NOTES'
+          ## 最初の起動
+
+          このアプリは Apple の公証を受けていないため、最初の起動が止められます。
+
+          1. dmg を開き、`Itamae.app`（いたまえ）を `Applications` へドラッグする
+          2. アプリを開き、警告を閉じる
+          3. 「システム設定」→「プライバシーとセキュリティ」を開く
+          4. いたまえの「このまま開く」を押す
+
+          ## SHA-256
+
+          NOTES
+            printf '```\n'
+            cat "${dmg}.sha256"
+            printf '```\n'
+          } > "${notes}"
+          prerelease=
+          case "${version}" in *-*) prerelease=--prerelease ;; esac
+          gh release create "${GITHUB_REF_NAME}" "${dmg}" "${dmg}.sha256" \
+            --draft --verify-tag ${prerelease} --title "いたまえ ${version}" --notes-file "${notes}"

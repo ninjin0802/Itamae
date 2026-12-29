@@ -1,35 +1,118 @@
-# いたまえ（Itamae）
+<div align="center">
 
-macOS 用の 5ch（旧 2ch）専用ブラウザです。Mac で 5ch を、軽く、美しく読むことを目指しています。
+<img src="docs/images/icon.png" width="128" height="128" alt="いたまえのアイコン。青いのれんに白い字で &gt;&gt;1">
+
+# いたまえ
+
+Mac で 5ch を、軽く、美しく読む。
+
+macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 **5ちゃんねる公式のアプリではありません。** 個人が開発している非公式のアプリです。
 
-現在は開発中で、まだ配布していません。
+</div>
 
-## できること
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+  <img src="docs/images/hero-light.png" alt="いたまえの画面。左に板一覧、中央にスレ一覧、右にレスがカードで並んでいる">
+</picture>
 
-- 板一覧、スレ一覧、レスを3列で読む（5ch と BBSPINK。BBSPINK には成人向けの板があります）
-- 板の名前か英字名で、板一覧を絞り込む（`⌥⌘B`）
+<p align="center"><sub>画面の板、スレ、書き込み、画像は、すべて撮影用に作った見本です。</sub></p>
+
+5ch（旧 2ch）と BBSPINK を読み書きする、macOS 用の専用ブラウザです。BBSPINK には成人向けの板があります。表示は日本語だけです。
+
+## ダウンロード
+
+**準備中です。** まだ配布していません。
+
+## 特長
+
+### 軽い
+
+作り物の 1000 レスのスレを開いて測ると、メモリは 62MB でした。上限の目標は 300MB です。
+
+<sub>2026-12-29 の実測。Apple M5、macOS 27.3.1、リリース用ビルド、<code>footprint</code> の 3 回の中央値。使い方によって増えます。</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-lightweight-dark.png">
+  <img src="docs/images/feature-lightweight.png" width="640" alt="1000 レスあるスレの、996 番から 1000 番までを表示した画面">
+</picture>
+
+### 返信をツリーで追える
+
+番号順とツリー表示を切り替えられます。返信は、返信先のすぐ下に並びます。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-tree-dark.png">
+  <img src="docs/images/feature-tree.png" width="640" alt="ツリー表示。2 番への返信 3 番、その返信 5 番、さらに 9 番が段になって並んでいる">
+</picture>
+
+### 画像と動画を、その場で
+
+画像と動画をレスの中に表示します。どれを自動で表示するかは、設定で選べます。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-media-dark.png">
+  <img src="docs/images/feature-media.png" width="640" alt="本文のリンクの下に、カレーの絵が表示されたレス">
+</picture>
+
+### 検索と NG
+
+スレの中の言葉を探せます。全板のスレタイ検索もあります（外部の検索サイト ff5ch.syoboi.jp を使います）。見たくないレスは、ID、名前、語句で NG にできます。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-search-dark.png">
+  <img src="docs/images/feature-search.png" width="640" alt="スレ内の検索で「味噌汁」に色が付き、NG にしたレスが 1 行にたたまれた画面">
+</picture>
+
+<details>
+<summary>ほかの機能</summary>
+
+- 板一覧、スレ一覧、レスを3列で読む
+- 板の名前か英字名で、板一覧を絞り込む
 - `>>1` に重ねると元のレスが出て、押すとそのレスへ移る
-- 番号順と、返信のツリー表示を切り替える
 - お気に入りの板、既読位置、新着数
 - 読んだスレを保存し、後から読み直す（過去ログになったスレも読める）
 - スレを勢い順・板の順・レス数順に並べ替え（昇順と降順）、スレ名で絞り込む
 - 開いているスレの自動更新と自動スクロール（初めはオフ）
-- 画像と動画をレスの中に表示する
 - スレへの書き込みと、スレ立て。自分が書いたレスには印が付く
 - レスへの返信（`>>番号` を入れて書き込み欄を開く。右クリックからは引用もできる）
 - タブで複数のスレを開いておく
-- スレ内の検索と、全板のスレタイ検索（外部の検索サイト ff5ch.syoboi.jp を使う）
-- NG（ID、名前、語句）
 - 自分への返信の通知
 - 過去ログになったスレの印
 - アスキーアートを、専用のフォントで崩れにくく表示する
 - ライトとダーク、フォント、文字の大きさ、行間、強調の色などの設定
 
-表示は日本語だけです。
+</details>
+
+## 入れ方
+
+配布を始めたら、次の手順で入れます。
+
+1. dmg を開き、`Itamae.app`（いたまえ）を `Applications` へドラッグする
+2. アプリを開く
+
+このアプリは Apple の公証を受けていないため、ダウンロードしたものは最初の起動が止められます。その場合は次の手順で開きます。
+
+1. アプリを開き、警告を閉じる
+2. 「システム設定」→「プライバシーとセキュリティ」を開く
+3. いたまえの「このまま開く」を押す
+
+Control キーを押しながら開く方法では回避できません（macOS 15 以降）。詳しくは [Apple の案内](https://support.apple.com/en-au/102445)を見てください。
 
 ## ショートカットキー
+
+| キー | 動き |
+|---|---|
+| `Space` / `⇧Space` | 1画面進む / 戻る |
+| `J` / `K` | 次 / 前のレスを選ぶ |
+| `R` | 選んだレスに返信する |
+| `⌘F` | スレ内を検索する |
+| `⌘T` / `⌘W` | 新しいタブを開く / タブを閉じる |
+| `⌘R` | 更新する |
+
+<details>
+<summary>すべてのショートカットキー</summary>
 
 | キー | 動き |
 |---|---|
@@ -51,22 +134,25 @@ macOS 用の 5ch（旧 2ch）専用ブラウザです。Mac で 5ch を、軽く
 
 ほかのキーは、メニューの項目の横に表示しています。
 
-## 動く環境
+</details>
 
-macOS 26 以降の、Apple シリコンの Mac。
+## 使う前に知っておくこと
 
-## 入れ方
+- **書き込みとスレ立ては公開の掲示板に残り、取り消せません。** 送る前に内容と宛先を確かめてください。
+- 「書き込めたか分かりません」と出たときは、もう一度送る前にスレを確かめてください。二重投稿を防ぐため、アプリは自動で送り直しません。
+- スレ立ては、実際の掲示板での動作確認がまだです。
+- **画像を読み込むと、画像を置いたサーバーにあなたの IP アドレスが伝わります。** 初めは、よく使われる置き場所の画像だけを自動で表示し、ほかは押すと表示します。設定で変えられます。
+- 全板のスレタイ検索では、入力した言葉と IP アドレスが検索サイトに伝わります。
+- **読んだスレのログは、消すと元に戻せません。** 過去ログになったスレは取り直せません。
 
-1. dmg を開き、`Itamae.app`（いたまえ）を `Applications` へドラッグする
-2. アプリを開く
+<details>
+<summary>細かい注意</summary>
 
-このアプリは Apple の公証を受けていないため、ダウンロードしたものは最初の起動が止められます。その場合は次の手順で開きます。
+- 自分への返信の通知は、アプリを開いている間だけ届きます。
+- 読んだスレのログは自動では消えません。設定の「データ」で削除できます。
+- 5ch の仕様や運営の方針が変わると、読み書きできなくなることがあります。
 
-1. アプリを開き、警告を閉じる
-2. 「システム設定」→「プライバシーとセキュリティ」を開く
-3. いたまえの「このまま開く」を押す
-
-Control キーを押しながら開く方法では回避できません（macOS 15 以降）。詳しくは [Apple の案内](https://support.apple.com/en-au/102445)を見てください。
+</details>
 
 ## アンインストール（推奨の削除方法）
 
@@ -90,38 +176,9 @@ shasum -a 256 ~/Downloads/Itamae-0.1.0.dmg
 
 値が違う場合は開かないでください。
 
-## 使う前に知っておくこと
+## 開発に参加する
 
-- 書き込みとスレ立ては公開の掲示板に残り、取り消せません。送る前に内容と宛先を確かめてください。
-- スレ立ては、実際の掲示板での動作確認がまだです。
-- 「書き込めたか分かりません」と出たときは、もう一度送る前にスレを確かめてください。二重投稿を防ぐため、アプリは自動で送り直しません。
-- 画像を読み込むと、画像を置いたサーバーにあなたの IP アドレスが伝わります。初めは、よく使われる置き場所の画像だけを自動で表示し、ほかは押すと表示します。設定で変えられます。
-- 全板のスレタイ検索では、入力した言葉と IP アドレスが検索サイトに伝わります。
-- 自分への返信の通知は、アプリを開いている間だけ届きます。
-- 読んだスレのログは自動では消えません。設定の「データ」で削除できます。過去ログになったスレは、削除すると取り直せません。
-- 5ch の仕様や運営の方針が変わると、読み書きできなくなることがあります。
-
-## ビルドとテスト
-
-アプリのビルドとテストには Mac と Xcode が必要です（Xcode 27.3 で確認）。
-
-```sh
-# アプリのテスト
-xcodebuild test -project Itamae.xcodeproj -scheme Itamae -destination 'platform=macOS'
-
-# アプリのビルド
-xcodebuild build -project Itamae.xcodeproj -scheme Itamae -configuration Release -destination 'platform=macOS'
-```
-
-通信・解析・保存を受け持つ `ItamaeCore` は、Linux でもテストできます。テストは 5ch に接続しません。
-
-```sh
-docker compose run --rm dev swift test --package-path ItamaeCore
-```
-
-配布用の dmg は `scripts/release.sh` で作ります。コミットしていない変更がなく、`HEAD` に `Config/Version.xcconfig` の番号と同じタグ（例: `v0.1.0`）があるときだけ作れます。
-
-仕様は [docs/specs/SPEC.md](docs/specs/SPEC.md) にあります。
+ビルドとテストの手順は [CONTRIBUTING.md](CONTRIBUTING.md)、仕様は [docs/specs/SPEC.md](docs/specs/SPEC.md) にあります。
 
 ## 不具合の報告
 

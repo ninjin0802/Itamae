@@ -1,5 +1,6 @@
 .build/
 DerivedData/
+_site/
 xcuserdata/
 .DS_Store
 .superpowers/
