@@ -2,12 +2,13 @@ import AppKit
 import ItamaeCore
 import Observation
 
-final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation {
+final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation {
     private enum Item {
         static let sort = NSToolbarItem.Identifier("sort")
         static let search = NSToolbarItem.Identifier("search")
         static let posts = NSToolbarItem.Identifier("postsSeparator")
         static let progress = NSToolbarItem.Identifier("progress")
+        static let compose = NSToolbarItem.Identifier("compose")
     }
 
     private static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
@@ -86,7 +87,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress]
+        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.compose]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -121,6 +122,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
             return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split.splitView, dividerIndex: 1)
         case Item.progress:
             return progress
+        case Item.compose:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "書き込む"
+            item.toolTip = "書き込む（⌘N）"
+            item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "書き込む")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(toggleCompose(_:))
+            return item
         default:
             return nil
         }
@@ -145,8 +155,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         posts.openCompose()
     }
 
+    @objc private func toggleCompose(_ sender: Any?) {
+        if posts.isComposeOpen { posts.closeCompose() } else { posts.openCompose() }
+    }
+
     @objc func submitPost(_ sender: Any?) {
         posts.composer.submit()
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        item.itemIdentifier != Item.compose || model.thread != nil
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
