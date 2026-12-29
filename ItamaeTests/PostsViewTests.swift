@@ -16,6 +16,17 @@ actor DatTransport: HTTPTransport {
     private var beforeReply: @MainActor @Sendable () async -> Void = {}
 
     private var statuses: [String: Int] = [:]
+    private var held: Set<String> = []
+    private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+
+    func hold(_ url: String) { held.insert(url) }
+    func release(_ url: String) {
+        held.remove(url)
+        waiting.removeValue(forKey: url)?.resume()
+    }
+    func waitFor(_ url: String) async {
+        while waiting[url] == nil { await Task.yield() }
+    }
 
     func set(_ url: String, _ body: String) { bodies[url] = body }
     func setStatus(_ url: String, _ status: Int) { statuses[url] = status }
@@ -29,6 +40,7 @@ actor DatTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!.absoluteString
         requests.append(url)
+        if held.contains(url) { await withCheckedContinuation { waiting[url] = $0 } }
         var headers: [String: String] = [:]
         var reply = bodies[url]
         if request.url!.path.hasSuffix("/l1") {

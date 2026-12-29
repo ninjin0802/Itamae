@@ -2,6 +2,22 @@ import AppKit
 import ItamaeCore
 import Observation
 
+/// `⌘` クリックと右クリックは、選択を変えずに行を新しいタブで開く
+final class ThreadTable: NSTableView {
+    var openInNewTab: (Int) -> Void = { _ in }
+    var menuForRow: (Int) -> NSMenu? = { _ in nil }
+
+    private func row(of event: NSEvent) -> Int { row(at: convert(event.locationInWindow, from: nil)) }
+
+    override func mouseDown(with event: NSEvent) {
+        let row = row(of: event)
+        guard event.modifierFlags.contains(.command), row >= 0 else { return super.mouseDown(with: event) }
+        openInNewTab(row)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuForRow(row(of: event)) }
+}
+
 final class ThreadListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private struct State: Sendable {
         let selection: SidebarItem?
@@ -13,7 +29,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
 
     private let model: AppModel
     private let preferences: Preferences
-    let table = NSTableView()
+    let table = ThreadTable()
     let delay = SelectionDelay()
     let placeholder = NSTextField(wrappingLabelWithString: "")
     private(set) var rows: [ThreadRow] = []
@@ -41,6 +57,8 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         table.dataSource = self
         table.delegate = self
         table.setAccessibilityLabel("スレ一覧")
+        table.openInNewTab = { [weak self] in self?.openInNewTab(row: $0) }
+        table.menuForRow = { [weak self] in self?.menu(row: $0) }
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -116,6 +134,30 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         if state.isFiltering { return "一致するスレはありません" }
         if state.isLoading { return "読み込んでいます…" }
         return selection == .saved ? "保存済みのスレはありません" : "スレがありません"
+    }
+
+    func openInNewTab(row: Int) {
+        if rows.indices.contains(row) { openInNewTab(rows[row].id) }
+    }
+
+    private func openInNewTab(_ id: ThreadID) {
+        delay.cancel()
+        pending = nil
+        Task.immediate { await model.open(id, newTab: true) }
+    }
+
+    private func menu(row: Int) -> NSMenu? {
+        guard rows.indices.contains(row) else { return nil }
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "新しいタブで開く", action: #selector(openFromMenu(_:)), keyEquivalent: "")
+        item.target = self
+        // メニューを出している間に行が並び替わっても、同じスレを開く
+        item.representedObject = rows[row].id
+        return menu
+    }
+
+    @objc private func openFromMenu(_ item: NSMenuItem) {
+        if let id = item.representedObject as? ThreadID { openInNewTab(id) }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }

@@ -1,0 +1,270 @@
+import AppKit
+import ItamaeCore
+import Testing
+@testable import Itamae
+
+private let viewC = ThreadID(board: "soft", key: "1700000003")!
+
+private extension Main {
+    var bar: TabBar { posts.tabBar }
+    var shown: ThreadID? { model.thread?.id }
+    var ids: [ThreadID] { model.tabs.map(\.id) }
+
+    /// 開いて、本文が出るまで待つ
+    func show(_ id: ThreadID, _ count: Int, newTab: Bool = false) async throws {
+        await transport.set(datURL(id), dat(count))
+        await model.open(id, host: host, newTab: newTab)
+        try await wait { shown == id && posts.ranges.count == count }
+    }
+
+    func go(tab index: Int, count: Int) async throws {
+        await model.selectTab(index)
+        try await wait { shown == ids[index] && posts.ranges.count == count }
+    }
+
+    func gap(_ number: Int) -> CGFloat { (posts.top(of: number) ?? .infinity) - y }
+
+    func entry(_ menu: String, _ title: String) throws -> NSMenuItem {
+        try #require(NSApp.mainMenu?.item(withTitle: menu)?.submenu?.item(withTitle: title))
+    }
+
+    func event(_ type: NSEvent.EventType, at point: NSPoint, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
+                                        windowNumber: controller.window!.windowNumber, context: nil, eventNumber: 0,
+                                        clickCount: 1, pressure: 1))
+    }
+
+    func layout() { controller.window!.contentView!.layoutSubtreeIfNeeded() }
+}
+
+extension ToolbarTests {
+    @Test func 新しいタブは末尾に足して開いているスレならそのタブへ移る() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        try await m.show(viewB, 2)
+        // ふつうに開くと、今のタブが入れ替わる
+        #expect(m.ids == [viewB])
+        try await m.show(viewA, 3, newTab: true)
+        #expect(m.ids == [viewB, viewA] && m.model.tabIndex == 1)
+        for newTab in [false, true] {
+            await m.model.open(viewB, host: host, newTab: newTab)
+            #expect(m.ids == [viewB, viewA] && m.model.tabIndex == 0 && m.shown == viewB)
+            await m.model.selectTab(1)
+        }
+    }
+
+    @Test func タブは20個までで超えるときは知らせる() async throws {
+        let m = Main(); defer { m.clean() }
+        for index in 0..<21 {
+            await m.model.open(ThreadID(board: "soft", key: "\(1700000100 + index)")!, host: host, newTab: true)
+        }
+        #expect(m.model.tabs.count == 20 && m.model.tabIndex == 19)
+        #expect(m.shown?.key == "1700000119")
+        #expect(m.model.notice == "タブは 20 個までです。どれかを閉じてから開いてください")
+    }
+
+    @Test func 閉じると右隣を見せて並びを変えても見ているタブは同じ() async throws {
+        let m = Main(); defer { m.clean() }
+        for id in [viewA, viewB, viewC] { await m.model.open(id, host: host, newTab: true) }
+        await m.model.selectTab(1)
+        await m.model.closeTab(1)
+        #expect(m.ids == [viewA, viewC] && m.shown == viewC)
+        await m.model.closeTab(0)
+        #expect(m.ids == [viewC] && m.model.tabIndex == 0 && m.shown == viewC)
+        // 最後の1つは閉じない
+        await m.model.closeTab(0)
+        #expect(m.ids == [viewC])
+        await m.model.open(viewA, host: host, newTab: true)
+        m.model.moveTab(from: 1, to: 0)
+        #expect(m.ids == [viewA, viewC] && m.model.tabIndex == 0 && m.shown == viewA)
+        await m.model.selectAdjacentTab(-1)
+        #expect(m.shown == viewC)
+        await m.model.selectAdjacentTab(1)
+        #expect(m.shown == viewA)
+    }
+
+    @Test func 履歴はタブごとに持つ() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.model.open(viewA, host: host)
+        await m.model.open(viewB, host: host)
+        await m.model.open(viewC, host: host, newTab: true)
+        #expect(!m.model.canGo(-1))
+        await m.model.selectTab(0)
+        #expect(m.model.canGo(-1) && !m.model.canGo(1))
+        await m.model.go(-1)
+        #expect(m.ids == [viewA, viewC] && m.shown == viewA)
+    }
+
+    @Test func タブを切り替えると読んでいた番号とずれに戻る() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 60)
+        m.scroll(to: try #require(m.posts.top(of: 30)) + 7)
+        let before = m.gap(30)
+        try await m.show(viewB, 40, newTab: true)
+        m.scroll(to: try #require(m.posts.top(of: 20)) - 5)
+        let other = m.gap(20)
+        try await m.go(tab: 0, count: 60)
+        try await m.wait { abs(m.gap(30) - before) < 1 }
+        try await m.go(tab: 1, count: 40)
+        try await m.wait { abs(m.gap(20) - other) < 1 }
+        // 先頭にいたタブは、先頭に戻る
+        m.scroll(to: 0)
+        try await m.go(tab: 0, count: 60)
+        try await m.go(tab: 1, count: 40)
+        #expect(m.y == 0)
+    }
+
+    @Test func 切り替えた後に届いた前のタブの応答は混ざらない() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        try await m.show(viewB, 2, newTab: true)
+        await m.transport.set(datURL(viewA), dat(5))
+        await m.transport.hold(datURL(viewA))
+        m.now += 11
+        let task = Task { await m.model.selectTab(0) }
+        await m.transport.waitFor(datURL(viewA))
+        await m.model.selectTab(1)
+        await m.transport.release(datURL(viewA))
+        await task.value
+        #expect(m.shown == viewB && m.model.thread?.posts.count == 2)
+        try await m.wait { m.posts.ranges.count == 2 }
+    }
+
+    @Test func タブは保存して次の起動で見せるタブだけを取得する() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        try await m.show(viewB, 2, newTab: true)
+        await m.model.selectTab(0)
+        m.model.flush()
+        let transport = DatTransport()
+        await transport.set(datURL(viewA), dat(3))
+        let model = AppModel(directory: m.folder, transport: transport, preferences: m.preferences, version: "0.1.0",
+                             now: { Date(timeIntervalSince1970: 1_900_000_000) })
+        #expect(model.tabs.map(\.id) == [viewA, viewB] && model.tabIndex == 0 && model.thread == nil)
+        await model.restoreTabs()
+        #expect(model.thread?.id == viewA && model.thread?.posts.count == 3)
+        #expect(await transport.requests == [datURL(viewA)])
+    }
+
+    @Test func タブの列は2つ以上で出て選ぶ閉じるドラッグができる() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        #expect(m.bar.isHidden)
+        try await m.show(viewB, 2, newTab: true)
+        try await m.wait { !m.bar.isHidden && m.bar.items.count == 2 }
+        #expect(m.bar.items.map(\.title) == ["題", "題"] && m.bar.items.map(\.isSelected) == [false, true])
+        #expect(m.bar.items[0].accessibilityPerformPress())
+        try await m.wait { m.shown == viewA && m.bar.items.map(\.isSelected) == [true, false] }
+
+        m.layout()
+        func center(_ index: Int) -> NSPoint {
+            let item = m.bar.items[index]
+            return item.convert(NSPoint(x: 20, y: item.bounds.midY), to: nil)
+        }
+        // 右のタブへドラッグすると入れ替わる
+        let first = m.bar.items[0]
+        first.mouseDown(with: try m.event(.leftMouseDown, at: center(0)))
+        first.mouseUp(with: try m.event(.leftMouseUp, at: center(1)))
+        #expect(m.ids == [viewB, viewA] && m.shown == viewA)
+
+        try await m.wait { m.bar.items.map(\.isSelected) == [false, true] }
+        m.layout()
+        let bitmap = try #require(m.bar.bitmapImageRepForCachingDisplay(in: m.bar.bounds))
+        m.bar.cacheDisplay(in: m.bar.bounds, to: bitmap)
+        Attachment.record(try #require(bitmap.representation(using: .png, properties: [:])), named: "tabs.png")
+
+        m.bar.items[0].close.performClick(nil)
+        try await m.wait { m.ids == [viewA] && m.bar.isHidden }
+    }
+
+    @Test func 閉じるキーはタブが2つ以上ならタブを閉じる() async throws {
+        let m = Main(); defer { m.clean() }
+        let close = try m.entry("ファイル", "閉じる")
+        let window = m.controller.window!
+        window.orderBack(nil)
+        try await m.show(viewA, 3)
+        try await m.show(viewB, 2, newTab: true)
+        window.performClose(close)
+        try await m.wait { m.ids == [viewA] }
+        #expect(window.isVisible)
+        window.performClose(close)
+        #expect(!window.isVisible)
+    }
+
+    @Test func コントロールとタブのキーで次と前のタブへ移る() async throws {
+        let m = Main(); defer { m.clean() }
+        for id in [viewA, viewB, viewC] { await m.model.open(id, host: host, newTab: true) }
+        func press(_ characters: String, _ flags: NSEvent.ModifierFlags) throws {
+            m.controller.window!.sendEvent(try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: m.controller.window!.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 48)))
+        }
+        try press("\t", .control)
+        try await m.wait { m.shown == viewA }
+        try press("\u{19}", [.control, .shift])
+        try await m.wait { m.shown == viewC }
+        for (title, key, flags) in [("次のタブ", "\t", NSEvent.ModifierFlags.control),
+                                    ("前のタブ", "\u{19}", [.control, .shift])] {
+            let item = try m.entry("移動", title)
+            #expect(item.keyEquivalent == key && item.keyEquivalentModifierMask == flags)
+        }
+    }
+
+    @Test func スレ一覧はコマンドと右クリックとメニューで新しいタブに開く() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.transport.set("https://egg.5ch.io/soft/subject.txt",
+                              "\(viewA.key).dat<>A (3)\n\(viewB.key).dat<>B (2)\n")
+        for (id, count) in [(viewA, 3), (viewB, 2), (viewC, 1)] { await m.transport.set(datURL(id), dat(count)) }
+        await m.model.select(.board(Board(name: "板", host: host, directory: "soft")))
+        let list = m.controller.threadList
+        list.view.layoutSubtreeIfNeeded()
+        try await m.wait { list.table.numberOfRows == 2 }
+        try await m.show(viewC, 1)
+        func point(_ row: Int) -> NSPoint {
+            let rect = list.table.rect(ofRow: row)
+            return list.table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        }
+        let row = list.rows.firstIndex { $0.id == viewA }!
+        list.table.mouseDown(with: try m.event(.leftMouseDown, at: point(row), .command))
+        try await m.wait { m.ids == [viewC, viewA] && m.shown == viewA }
+
+        let other = list.rows.firstIndex { $0.id == viewB }!
+        let menu = try #require(list.table.menu(for: try m.event(.rightMouseDown, at: point(other))))
+        #expect(menu.items.map(\.title) == ["新しいタブで開く"])
+        menu.performActionForItem(at: 0)
+        try await m.wait { m.ids == [viewC, viewA, viewB] && m.shown == viewB }
+
+        // ⌘T は選んでいる行を開く
+        await m.model.closeTab(1)
+        list.table.selectRowIndexes([row], byExtendingSelection: false)
+        let item = try m.entry("ファイル", "新しいタブで開く")
+        #expect(item.keyEquivalent == "t" && m.controller.validateMenuItem(item))
+        NSApp.sendAction(try #require(item.action), to: m.controller, from: item)
+        try await m.wait { m.ids.last == viewA && m.shown == viewA }
+    }
+
+    @Test func 本文のスレのリンクはコマンドと右クリックで新しいタブに開く() async throws {
+        let m = Main(); defer { m.clean() }
+        let links = [viewB, viewC].map { "https://egg.5ch.io/test/read.cgi/soft/\($0.key)/" }
+        await m.transport.set(datURL(viewA), dat(1) { _ in links.joined(separator: " <br> ") })
+        await m.model.open(viewA, host: host)
+        try await m.wait { m.posts.ranges.count == 1 }
+        m.layout()
+        func point(_ link: String) throws -> NSPoint {
+            let range = (m.posts.text.string as NSString).range(of: link)
+            let rect = try #require(m.posts.rects(range).first)
+            return m.posts.text.convert(NSPoint(x: rect.minX + 20, y: rect.midY), to: nil)
+        }
+        m.posts.text.mouseDown(with: try m.event(.leftMouseDown, at: point(links[0]), .command))
+        try await m.wait { m.ids == [viewA, viewB] && m.shown == viewB }
+
+        try await m.go(tab: 0, count: 1)
+        m.layout()
+        let menu = try #require(m.posts.text.menu(for: try m.event(.rightMouseDown, at: point(links[1]))))
+        let index = menu.indexOfItem(withTitle: "新しいタブで開く")
+        try #require(index >= 0)
+        menu.performActionForItem(at: index)
+        try await m.wait { m.ids == [viewA, viewB, viewC] && m.shown == viewC }
+    }
+}

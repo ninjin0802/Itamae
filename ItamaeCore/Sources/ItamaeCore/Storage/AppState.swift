@@ -43,6 +43,18 @@ public struct ThreadRecord: Codable, Hashable, Sendable {
     }
 }
 
+public struct SavedTab: Codable, Hashable, Sendable {
+    /// `ThreadID.storageKey`
+    public var thread: String
+    public var host, title: String
+
+    public init(thread: String, host: String, title: String) {
+        self.thread = thread
+        self.host = host
+        self.title = title
+    }
+}
+
 public struct AppState: Codable, Hashable, Sendable {
     public static let currentVersion = 1
 
@@ -54,15 +66,20 @@ public struct AppState: Codable, Hashable, Sendable {
     public var drafts: [String: Draft]
     /// スレ立ての下書き。キーは板の名前
     public var threadDrafts: [String: ThreadDraft]
+    /// 開いていたタブと、選んでいたタブの位置。前の版の state.json にないので optional にする
+    public var tabs: [SavedTab]?
+    public var selectedTab: Int?
 
     public init(schemaVersion: Int = AppState.currentVersion, favorites: [Board] = [],
                 threads: [String: ThreadRecord] = [:], drafts: [String: Draft] = [:],
-                threadDrafts: [String: ThreadDraft] = [:]) {
+                threadDrafts: [String: ThreadDraft] = [:], tabs: [SavedTab]? = nil, selectedTab: Int? = nil) {
         self.schemaVersion = schemaVersion
         self.favorites = favorites
         self.threads = threads
         self.drafts = drafts
         self.threadDrafts = threadDrafts
+        self.tabs = tabs
+        self.selectedTab = selectedTab
     }
 
     // 保存されていた値は URL や保存先の組み立てに使うので、読むときに検査する
@@ -73,10 +90,13 @@ public struct AppState: Codable, Hashable, Sendable {
                   threads: try values.decode([String: ThreadRecord].self, forKey: .threads),
                   drafts: try values.decode([String: Draft].self, forKey: .drafts),
                   // 前の版の state.json にはない
-                  threadDrafts: try values.decodeIfPresent([String: ThreadDraft].self, forKey: .threadDrafts) ?? [:])
+                  threadDrafts: try values.decodeIfPresent([String: ThreadDraft].self, forKey: .threadDrafts) ?? [:],
+                  tabs: try values.decodeIfPresent([SavedTab].self, forKey: .tabs),
+                  selectedTab: try values.decodeIfPresent(Int.self, forKey: .selectedTab))
         guard favorites.allSatisfy({ isAllowedHost($0.host) && isBoardDirectory($0.directory) }),
               threads.keys.allSatisfy(Self.isStorageKey), drafts.keys.allSatisfy(Self.isStorageKey),
-              threadDrafts.keys.allSatisfy(isBoardDirectory)
+              threadDrafts.keys.allSatisfy(isBoardDirectory),
+              (tabs ?? []).allSatisfy({ Self.isStorageKey($0.thread) && isAllowedHost($0.host) })
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "保存された板やスレが不正です"))
         }

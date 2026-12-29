@@ -6,6 +6,15 @@ import Observation
 private final class MainWindow: NSWindow {
     var handleKey: (NSEvent) -> Bool = { _ in false }
 
+    /// タブを閉じたら true
+    var closeTab: () -> Bool = { false }
+
+    // `⌘W` はメニューから来る。ウインドウの閉じるボタンは、タブがあってもウインドウを閉じる
+    override func performClose(_ sender: Any?) {
+        if sender is NSMenuItem, closeTab() { return }
+        super.performClose(sender)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, handleKey(event) { return }
         super.sendEvent(event)
@@ -76,6 +85,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
         window.delegate = self
         window.handleKey = { [weak self] in self?.handleKey($0) ?? false }
+        window.closeTab = { [weak model] in
+            guard let model, model.tabs.count > 1 else { return false }
+            Task.immediate { await model.closeTab(model.tabIndex) }
+            return true
+        }
         autoRefresh.isWindowVisible = { [weak window] in window?.occlusionState.contains(.visible) == true }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(screensDidSleep),
@@ -144,6 +158,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     /// 保存済みの内容を先に出し、お気に入りがあれば先頭の板を選ぶ
     func start() {
         Task.immediate { await model.start() }
+        Task.immediate { await model.restoreTabs() }
         if let first = model.favorites.first {
             Task.immediate { await model.select(.board(first)) }
         }
@@ -238,6 +253,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     // 入力欄や検索欄、ボタンにいるときは渡さない
     private func handleKey(_ event: NSEvent) -> Bool {
+        // `⌃Tab` は、メニューより先にキー操作の移動に取られることがある
+        if event.keyCode == 48, canNavigate, event.modifierFlags.intersection([.command, .option, .control]) == .control {
+            if event.modifierFlags.contains(.shift) { previousTab(nil) } else { nextTab(nil) }
+            return true
+        }
         guard canNavigate, let window, let responder = window.firstResponder,
               [window, posts.text, threadList.table, sidebar.outline].contains(where: { $0 === responder }),
               event.modifierFlags.isDisjoint(with: [.command, .option, .control])
@@ -272,6 +292,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     @objc func previousThread(_ sender: Any?) { Task.immediate { await model.go(-1) } }
 
     @objc func nextThread(_ sender: Any?) { Task.immediate { await model.go(1) } }
+
+    @objc func previousTab(_ sender: Any?) { Task.immediate { await model.selectAdjacentTab(-1) } }
+
+    @objc func nextTab(_ sender: Any?) { Task.immediate { await model.selectAdjacentTab(1) } }
+
+    @objc func openInNewTab(_ sender: Any?) { threadList.openInNewTab(row: threadList.table.selectedRow) }
 
     @objc func nextPost(_ sender: Any?) { selectPost(1) }
 
@@ -390,6 +416,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         case #selector(previousThread(_:)): return canNavigate && model.canGo(-1)
         case #selector(nextThread(_:)): return canNavigate && model.canGo(1)
         case #selector(refresh(_:)): return window?.attachedSheet == nil
+        case #selector(previousTab(_:)), #selector(nextTab(_:)): return canNavigate && model.tabs.count > 1
+        case #selector(openInNewTab(_:)): return canNavigate && threadList.table.selectedRow >= 0
         default: break
         }
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
