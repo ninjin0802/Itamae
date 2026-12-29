@@ -95,6 +95,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         super.init(window: window)
 
         window.delegate = self
+        // 指定しないと板の検索欄が最初の入力先になり、単独のキーが文字になる
+        window.initialFirstResponder = sidebar.outline
         titleSearch.onOpen = { [weak self] link in
             Task.immediate { await model.open(link) }
             self?.focusPosts(nil)
@@ -316,6 +318,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window?.makeFirstResponder(sidebar.outline)
     }
 
+    @objc func searchBoards(_ sender: Any?) {
+        split.splitViewItems[0].isCollapsed = false
+        window?.makeFirstResponder(sidebar.field)
+    }
+
     @objc func focusThreads(_ sender: Any?) { window?.makeFirstResponder(threadList.table) }
 
     @objc func focusPosts(_ sender: Any?) { window?.makeFirstResponder(posts.text) }
@@ -459,7 +466,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(focusBoards(_:)), #selector(focusThreads(_:)), #selector(searchThreads(_:)):
+        case #selector(focusBoards(_:)), #selector(focusThreads(_:)), #selector(searchThreads(_:)),
+             #selector(searchBoards(_:)):
             return canNavigate
         case #selector(focusPosts(_:)), #selector(nextPost(_:)), #selector(previousPost(_:)),
              #selector(pageForward(_:)), #selector(pageBackward(_:)),
