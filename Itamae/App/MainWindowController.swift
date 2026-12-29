@@ -12,7 +12,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         static let mode = NSToolbarItem.Identifier("mode")
     }
 
-    private static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
+    static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
 
     private let model: AppModel
     private let preferences: Preferences

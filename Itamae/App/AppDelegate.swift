@@ -4,6 +4,8 @@ import ItamaeCore
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var model: AppModel?
     private var mainWindow: MainWindowController?
+    private var preferences: Preferences?
+    private var settingsWindow: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -14,6 +16,8 @@ import ItamaeCore
                              transport: URLSessionTransport(session: URLSession(configuration: Self.sessionConfiguration())),
                              preferences: preferences, version: AppInfo.version, now: { Date() })
         self.model = model
+        self.preferences = preferences
+        _ = preferences.followAppearance()
         mainWindow = MainWindowController(model: model, preferences: preferences)
         mainWindow?.showWindow(nil)
         mainWindow?.start()
@@ -36,6 +40,13 @@ import ItamaeCore
         return true
     }
 
+    @objc func openSettings(_ sender: Any?) {
+        guard let model, let preferences else { return }
+        let window = settingsWindow ?? SettingsWindowController(model: model, preferences: preferences, cookies: .shared)
+        settingsWindow = window
+        window.showWindow(nil)
+    }
+
     // xib を使わないので、Mac 標準のキー（⌘Q ⌘W ⌘C ⌘A など）もここで用意する
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
@@ -48,6 +59,8 @@ import ItamaeCore
             NSMenuItem(title: title, action: action, keyEquivalent: key)
         }
         add("いたまえ", [
+            item("設定…", #selector(openSettings(_:)), ","),
+            .separator(),
             item("いたまえを隠す", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
             item("いたまえを終了", #selector(NSApplication.terminate(_:)), "q"),

@@ -31,7 +31,9 @@ private final class DividerFragment: NSTextLayoutFragment {
         let left = point.x - layoutFragmentFrame.minX - cardPadding.width
         let right = left + width + cardPadding.width * 2
         let y = point.y + text.midY
-        context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor)
+        // 色は境目の文字と同じにする
+        let color = line.attributedString.attribute(.foregroundColor, at: line.characterRange.location, effectiveRange: nil)
+        context.setFillColor(((color as? NSColor) ?? .controlAccentColor).withAlphaComponent(0.5).cgColor)
         context.fill(CGRect(x: left, y: y, width: point.x + text.minX - 10 - left, height: 1))
         context.fill(CGRect(x: point.x + text.maxX + 10, y: y, width: right - point.x - text.maxX - 10, height: 1))
     }
@@ -227,7 +229,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                       id: model.thread?.id, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
-                                       lineSpacing: preferences.lineSpacing),
+                                       lineSpacing: preferences.lineSpacing, accent: preferences.accent),
                       showsTree: preferences.showsTree, mine: model.ownPosts)
             }) {
                 guard let self else { return }
@@ -332,6 +334,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let added = state.posts.count != posts.count
         closePopover()
         style = state.style
+        text.linkTextAttributes = [.foregroundColor: state.style.accentColor, .cursor: NSCursor.pointingHand]
         isTree = state.showsTree
         mine = state.mine
         // 線は、開いた時点か増えた時点の位置から動かさない
@@ -559,13 +562,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             let path = NSBezierPath(roundedRect: card.insetBy(dx: width / 2, dy: width / 2), xRadius: 10, yRadius: 10)
             NSColor.postCard.setFill()
             path.fill()
-            (isSelected ? .controlAccentColor : border).setStroke()
+            (isSelected ? style?.accentColor ?? .controlAccentColor : border).setStroke()
             path.lineWidth = width
             path.stroke()
             if mine.contains(number) {
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(roundedRect: card, xRadius: 10, yRadius: 10).addClip()
-                NSColor.controlAccentColor.setFill()
+                style?.accentColor.setFill()
                 NSRect(x: card.minX, y: card.minY, width: 3, height: card.height).fill()
                 NSGraphicsContext.restoreGraphicsState()
             }

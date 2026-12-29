@@ -8,6 +8,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         let rows: [ThreadRow]
         let openID: ThreadID?
         let compact, isLoading, isFiltering: Bool
+        let accent: String?
     }
 
     private let model: AppModel
@@ -17,6 +18,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     let placeholder = NSTextField(wrappingLabelWithString: "")
     private(set) var rows: [ThreadRow] = []
     private var compact = false
+    private var accent: String?
     private var selection: SidebarItem?
     /// キーで選んで、まだ開いていない行
     private var pending: ThreadID?
@@ -71,7 +73,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
                                     unread: model.unread($0) ?? 0)
                       },
                       openID: model.thread?.id, compact: preferences.compactRows, isLoading: model.isLoading,
-                      isFiltering: !model.filter.isEmpty)
+                      isFiltering: !model.filter.isEmpty, accent: preferences.accent)
             }) {
                 guard let self else { return }
                 render(state)
@@ -82,7 +84,8 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     private func render(_ state: State) {
         isSyncing = true
         defer { isSyncing = false }
-        if state.rows != rows || state.compact != compact {
+        if state.rows != rows || state.compact != compact || state.accent != accent {
+            accent = state.accent
             rows = state.rows
             compact = state.compact
             table.reloadData()
@@ -119,7 +122,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = ThreadCellView()
-        cell.show(rows[row], compact: compact)
+        cell.show(rows[row], compact: compact, accent: accent)
         return cell
     }
 
