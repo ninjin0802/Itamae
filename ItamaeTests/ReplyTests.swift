@@ -110,7 +110,8 @@ import Testing
         #expect(message(s) == "")
         let menu = try rightClick(s, center(s, 2))
         menu.update()
-        #expect(menu.items.first?.title == "このレスに返信" && menu.items.first?.isEnabled == false)
+        #expect(menu.items.prefix(2).map(\.title) == ["このレスに返信", "引用して返信"])
+        #expect(menu.items.prefix(2).allSatisfy { !$0.isEnabled })
     }
 
     @Test func 返信しても読んでいる位置は動かない() async throws {
@@ -126,15 +127,20 @@ import Testing
     @Test func 送信中は返信できない() async throws {
         let s = try await shown(); defer { s.clean() }
         var during: (Bool, Bool)?
+        var items: [Bool] = []
         s.controller.select(post: 2)
         await s.transport.answerPost(resnum: 4) {
             try? await s.wait { s.controller.replyButton.isHidden }
             during = (s.controller.canReply, s.controller.replyButton.isHidden)
+            if let menu = try? self.rightClick(s, self.center(s, 2)) {
+                menu.update()
+                items = menu.items.prefix(2).map(\.isEnabled)
+            }
         }
         s.model.sleep = { _ in }
         s.model.setDraft(Draft(name: "", mail: "", message: "書き込み"), for: viewA)
         await s.model.submitDraft()
-        #expect(during?.0 == false && during?.1 == true)
+        #expect(during?.0 == false && during?.1 == true && items == [false, false])
         try await s.wait { !s.controller.replyButton.isHidden }
     }
 
@@ -190,11 +196,93 @@ import Testing
         #expect(s.controller.replyButton.isHidden)
     }
 
+    /// `from`（`to` があればそこまで）を選んでから、`number` のカードで右クリックして引用する
+    private func quote(_ s: Screen, _ number: Int, from: String? = nil, to: String? = nil) throws {
+        let string = s.string as NSString
+        var selection = NSRange(location: 0, length: 0)
+        if let from {
+            let start = string.range(of: from)
+            selection = NSUnionRange(start, to.map { string.range(of: $0) } ?? start)
+        }
+        s.controller.text.setSelectedRange(selection)
+        let item = try rightClick(s, center(s, number)).items[1]
+        #expect(item.title == "引用して返信")
+        NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    }
+
+    private let lined: (Int) -> String = { " <br> \($0)の一行目 <br>  <br> \($0)の二行目 &gt;&gt;1 <br> " }
+
+    @Test func 全文を引用し前後の空行は除いて途中の空行は記号だけにする() async throws {
+        let s = try await shown(3, lined); defer { s.clean() }
+        try quote(s, 2)
+        #expect(message(s) == ">>2\n> 2の一行目\n>\n> 2の二行目 >>1\n", "\(message(s).debugDescription)")
+        #expect(s.model.draft(for: viewA).message == message(s))
+    }
+
+    // 右クリックは選択の外を押すと、押した所の単語を選び直す
+    @Test(arguments: [
+        ("2の一行目", nil, "> 2の一行目\n"), ("2の一", nil, "> 2の一\n"),
+        ("2の一行目", "2の二", "> 2の一行目\n>\n> 2の二\n"),
+        // 別のレスだけなら全文、またぐ選択は押したレスの本文の分だけ
+        ("3の一行目", nil, "> 2の一行目\n>\n> 2の二行目 >>1\n"),
+        ("1の二行目", "2の一行目", "> 2の一行目\n"),
+        ("2の二行目", "3の一", "> 2の二行目 >>1\n"),
+    ] as [(String, String?, String)])
+    func 選んだ部分を引用する(from: String, to: String?, expected: String) async throws {
+        let s = try await shown(3, lined); defer { s.clean() }
+        try quote(s, 2, from: from, to: to)
+        #expect(message(s) == ">>2\n" + expected, "\(message(s).debugDescription)")
+    }
+
+    @Test func 画像の枠は入れず引用する文字がなければ番号だけを入れる() async throws {
+        let s = try await shown(2, { $0 == 1 ? "見て <br> https://example.invalid/a.jpg" : " <br> " }); defer { s.clean() }
+        #expect(s.string.contains("\u{FFFC}"))
+        try quote(s, 1)
+        #expect(message(s) == ">>1\n> 見て\n> https://example.invalid/a.jpg\n", "\(message(s).debugDescription)")
+        s.controller.composer.body.string = ""
+        s.model.setDraft(Draft(name: "", mail: "", message: ""), for: viewA)
+        try quote(s, 2)
+        #expect(message(s) == ">>2\n", "\(message(s).debugDescription)")
+    }
+
+    @Test func 引用は書きかけの後ろに入り取り消し1回で戻る() async throws {
+        let s = try await shown(3, lined); defer { s.clean() }
+        s.controller.openCompose()
+        let body = s.controller.composer.body
+        let undo = try #require(body.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        body.insertText("abc", replacementRange: NSRange(location: 0, length: 0))
+        undo.endUndoGrouping()
+        undo.beginUndoGrouping()
+        try quote(s, 2)
+        undo.endUndoGrouping()
+        #expect(message(s) == "abc\n>>2\n> 2の一行目\n>\n> 2の二行目 >>1\n")
+        undo.undo()
+        try await turn()
+        #expect(message(s) == "abc" && s.model.draft(for: viewA).message == "abc")
+    }
+
+    @Test func 引用の中の番号があってもツリーの返信先は先頭の番号になる() async throws {
+        let body: (Int) -> String = { $0 == 3 ? "&gt;&gt;1" : "本文\($0)" }
+        let s = try await shown(3, body); defer { s.clean() }
+        try quote(s, 3)
+        #expect(message(s) == ">>3\n> >>1\n")
+        let sent = message(s).replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: " <br> ")
+        s.preferences.showsTree = true
+        await s.transport.set(datURL(viewA), dat(4) { $0 == 4 ? sent : body($0) })
+        s.now += 11
+        await s.model.refresh()
+        try await s.wait { s.controller.ranges.count == 4 }
+        let third = try #require(s.controller.cardRect(3)), fourth = try #require(s.controller.cardRect(4))
+        #expect(fourth.minX - third.minX == 20)
+    }
+
     @Test func 右クリックは押した位置のレスへの返信を先頭に足す() async throws {
         let s = try await shown(3, { $0 == 3 ? "&gt;&gt;1" : "本文\($0)" }); defer { s.clean() }
         for number in [2, 1, 2] {
             let menu = try rightClick(s, center(s, number))
-            #expect(menu.items.first?.title == "このレスに返信" && menu.items[1].isSeparatorItem)
+            #expect(menu.items.first?.title == "このレスに返信" && menu.items[2].isSeparatorItem)
             #expect(menu.items.filter { $0.title == "このレスに返信" }.count == 1)
             #expect(menu.items.contains { $0.action == #selector(NSText.copy(_:)) })
             let item = menu.items[0]

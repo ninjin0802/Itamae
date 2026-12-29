@@ -237,14 +237,18 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         }
     }
 
-    /// `>>番号` の行を、カーソル（文字を選んでいれば、その後ろ）に入れる
-    func reply(to number: Int) {
+    /// `>>番号` の行と引用を、カーソル（文字を選んでいれば、その後ろ）に入れる
+    func reply(to number: Int, quoting quote: String) {
+        func isBlank(_ line: String) -> Bool { line.trimmingCharacters(in: .whitespaces).isEmpty }
+        var lines = quote.components(separatedBy: "\n").drop(while: isBlank)
+        while lines.last.map(isBlank) == true { lines.removeLast() }
+        let quoted = lines.map { isBlank($0) ? ">\n" : "> \($0)\n" }.joined()
         let at = NSMaxRange(body.selectedRange())
         let isLineStart = at == 0 || (body.string as NSString).character(at: at - 1) == 10
         // 打った文字や前の返信と、取り消しをまとめない
         body.breakUndoCoalescing()
         body.setSelectedRange(NSRange(location: at, length: 0))
-        body.insertText((isLineStart ? "" : "\n") + ">>\(number)\n", replacementRange: body.selectedRange())
+        body.insertText((isLineStart ? "" : "\n") + ">>\(number)\n" + quoted, replacementRange: body.selectedRange())
         body.breakUndoCoalescing()
     }
 

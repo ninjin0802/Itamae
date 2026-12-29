@@ -55,18 +55,30 @@ final class PostTextView: NSTextView {
         drawCards(rect)
     }
 
+    /// 右クリックで標準の動きが選び直す前の、利用者が選んでいた範囲
+    private(set) var selectionBeforeMenu: [NSRange] = []
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        selectionBeforeMenu = selectedRanges.map(\.rangeValue)
+        return super.menu(for: event)
+    }
+
+    /// `range` の文字。画像と動画の枠は除く
+    func characters(in range: NSRange) -> String {
+        guard let storage = textStorage else { return "" }
+        var found = ""
+        storage.enumerateAttribute(.postMedia, in: range) { media, part, _ in
+            if media == nil { found += (storage.string as NSString).substring(with: part) }
+        }
+        return found
+    }
+
     // 画像と動画の枠は、コピーした文字に入れない
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         // ⌘C は古い名前の型で呼ぶ
-        guard type == .string || type.rawValue == "NSStringPboardType", let storage = textStorage
+        guard type == .string || type.rawValue == "NSStringPboardType"
         else { return super.writeSelection(to: pboard, type: type) }
-        let selections = selectedRanges.map { value in
-            var copied = ""
-            storage.enumerateAttribute(.postMedia, in: value.rangeValue) { media, range, _ in
-                if media == nil { copied += (storage.string as NSString).substring(with: range) }
-            }
-            return copied
-        }
+        let selections = selectedRanges.map { characters(in: $0.rangeValue) }
         return pboard.setString(selections.joined(separator: "\n"), forType: type)
     }
 }
@@ -448,15 +460,31 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     var replyTarget: Int? { selectedPost.flatMap { cardRect($0)?.intersects(readable) == true ? $0 : nil } }
 
     /// ボタン、右クリック、キーの入口
-    func reply(to number: Int) {
+    func reply(to number: Int, quoting quote: String = "") {
         guard canReply, ranges[number] != nil else { return }
         openCompose()
-        composer.reply(to: number)
+        composer.reply(to: number, quoting: quote)
+    }
+
+    /// 引用する文字。`selection` がレスの本文にかかっていればその部分、なければ本文の全部
+    private func quotation(of number: Int, selection: [NSRange]) -> String {
+        guard let range = ranges[number] else { return "" }
+        // 範囲の1行目は見出し
+        let head = (text.string as NSString).range(of: "\n", range: range)
+        let body = NSRange(location: NSMaxRange(head), length: NSMaxRange(range) - NSMaxRange(head))
+        func characters(_ range: NSRange) -> String {
+            text.characters(in: range).replacingOccurrences(of: "\u{FFFC}", with: "")
+        }
+        let selected = selection.map { NSIntersectionRange($0, body) }.filter { $0.length > 0 }.map(characters)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return selected.isEmpty ? characters(body) : selected.joined(separator: "\n")
     }
 
     @objc private func replyClicked() { reply(to: replyButton.tag) }
 
-    @objc private func replyFromMenu(_ sender: NSMenuItem) { reply(to: sender.tag) }
+    @objc private func replyFromMenu(_ sender: NSMenuItem) {
+        reply(to: sender.tag, quoting: sender.representedObject as? String ?? "")
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool { canReply }
 
@@ -472,11 +500,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             return rects(range).contains { $0.contains(point) }
         }
         guard !isOnItem, let number = cards.first(where: { $0.rect.contains(point) })?.number else { return menu }
-        let item = NSMenuItem(title: "このレスに返信", action: #selector(replyFromMenu(_:)), keyEquivalent: "")
-        item.target = self
-        item.tag = number
-        menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
+        // メニューを出している間に本文が変わっても、押した時点の内容を引用する
+        let quote = quotation(of: number, selection: text.selectionBeforeMenu)
+        for (index, (title, quoted)) in [("このレスに返信", ""), ("引用して返信", quote)].enumerated() {
+            let item = NSMenuItem(title: title, action: #selector(replyFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = number
+            item.representedObject = quoted
+            menu.insertItem(item, at: index)
+        }
+        menu.insertItem(.separator(), at: 2)
         return menu
     }
 
