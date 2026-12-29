@@ -8,7 +8,7 @@ import Observation
     enum MediaDisplay: String, CaseIterable { case all, known, none }
     private enum Key: String, CaseIterable {
         case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, showsTree
-        case autoRefresh, autoScroll, mediaDisplay
+        case autoRefresh, mediaDisplay
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
@@ -30,7 +30,6 @@ import Observation
 
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
     var autoRefresh: Bool { didSet { save(autoRefresh, .autoRefresh) } }
-    var autoScroll: Bool { didSet { save(autoScroll, .autoScroll) } }
     var mediaDisplay: MediaDisplay { didSet { save(mediaDisplay.rawValue, .mediaDisplay) } }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -47,7 +46,6 @@ import Observation
         threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
         autoRefresh = defaults.bool(forKey: Key.autoRefresh.rawValue)
-        autoScroll = defaults.bool(forKey: Key.autoScroll.rawValue)
         mediaDisplay = string(.mediaDisplay).flatMap(MediaDisplay.init) ?? .known
     }
 
@@ -63,7 +61,6 @@ import Observation
         threadSort = initial.threadSort
         showsTree = initial.showsTree
         autoRefresh = initial.autoRefresh
-        autoScroll = initial.autoScroll
         mediaDisplay = initial.mediaDisplay
     }
 

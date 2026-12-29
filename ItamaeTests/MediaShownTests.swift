@@ -51,7 +51,6 @@ extension MediaTests {
 
     @Test func 移った後と組み直した後と追記の後も枠が出る() async throws {
         let s = shown(); defer { s.window.orderOut(nil); s.clean() }
-        s.preferences.autoScroll = true
         s.controller.reducesMotion = { true }
         await s.transport.set(datURL(viewA), thread(300, image: [2, 101, 150, 301]))
         await s.transport.set(datURL(viewB), dat(2))
@@ -76,7 +75,7 @@ extension MediaTests {
         s.controller.select(post: 101)
         try await expectShown(s, 101, "番号順へ戻した後")
         // 高さは見積もりなので、末尾へはアプリの操作で移る
-        s.controller.text.scrollToEndOfDocument(nil)
+        s.controller.follow()
         await s.transport.set(datURL(viewA), thread(301, image: [2, 101, 150, 301]))
         s.now += 11
         await s.model.refresh()

@@ -67,10 +67,10 @@ extension CardDrawTests {
 
     @Test(arguments: [false, true]) func 末尾にいて追記が続いても毎回最後のレスが見える(reducesMotion: Bool) async throws {
         let s = shown(); defer { s.window.orderOut(nil); s.clean() }
-        s.preferences.autoScroll = true
         s.controller.reducesMotion = { reducesMotion }
         await s.transport.set(datURL(viewA), thread(200))
         try await s.open(viewA, count: 200)
+        s.controller.follow()
         try await toEnd(s)
         for count in stride(from: 203, through: 230, by: 3) {
             try await expectEnd(s, count - 3, "追記の前 \(count)")
@@ -85,7 +85,6 @@ extension CardDrawTests {
 
     @Test func 途中の追記と幅の変更と移動で位置がずれない() async throws {
         let s = shown(); defer { s.window.orderOut(nil); s.clean() }
-        s.preferences.autoScroll = true
         let body: (Int) -> String = { self.thread($0, first: "&gt;&gt;150") }
         await s.transport.set(datURL(viewA), body(200))
         await s.transport.set(datURL(viewB), dat(2))

@@ -410,12 +410,11 @@ private actor Server: HTTPTransport {
 
     @Test func 末尾では最後のカードが欄の上に収まり新着に付いていっても同じ() async throws {
         let c = Column(); defer { c.clean() }
-        c.f.preferences.autoScroll = true
         c.posts.reducesMotion = { true }
         try await openLong(c)
         c.posts.openCompose()
         try await layout(c)
-        c.posts.jumpToEnd()
+        c.posts.follow()
         try await layout(c)
         func gap(_ number: Int) -> CGFloat { composerTop(c) - (c.posts.cardRect(number)?.maxY ?? .infinity) }
         #expect(c.posts.scroll.frame.minY == 0)

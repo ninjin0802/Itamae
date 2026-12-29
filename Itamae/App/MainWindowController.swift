@@ -85,8 +85,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             button.action = action
         }
         updateToggles()
+        posts.onFollowChange = { [weak self] in self?.updateToggles() }
         Task { [weak self, preferences] in
-            for await _ in Observations({ [preferences.autoRefresh, preferences.autoScroll, preferences.showsTree] }) {
+            for await _ in Observations({ preferences.autoRefresh }) {
                 guard let self else { return }
                 updateToggles()
             }
@@ -243,26 +244,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         updateToggles()
     }
 
-    // ツリー表示では働かないので、オフとして見せる
-    private var isFollowing: Bool { preferences.autoScroll && !preferences.showsTree }
-
     @objc func toggleAutoScroll(_ sender: Any?) {
-        if isFollowing {
-            preferences.autoScroll = false
-        } else {
+        if posts.isFollowing {
+            posts.stopFollowing()
+        } else if posts.canFollow {
             preferences.showsTree = false
-            preferences.autoScroll = true
-            posts.jumpToEnd()
+            posts.follow()
         }
         updateToggles()
     }
 
     // オンは押し込んだ形と強調の色の両方で見せる
     private func updateToggles() {
-        for (button, isOn) in [(refreshButton, preferences.autoRefresh), (followButton, isFollowing)] {
+        for (button, isOn) in [(refreshButton, preferences.autoRefresh), (followButton, posts.isFollowing)] {
             button.state = isOn ? .on : .off
             button.contentTintColor = isOn ? .controlAccentColor : nil
         }
+        followButton.isEnabled = posts.canFollow
         refreshButton.toolTip = "自動更新（⇧⌘R）"
         followButton.toolTip = "自動スクロール（⇧⌘L）"
     }
@@ -301,7 +299,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }
         if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }
         if item.action == #selector(toggleAutoRefresh(_:)) { item.state = preferences.autoRefresh ? .on : .off }
-        if item.action == #selector(toggleAutoScroll(_:)) { item.state = isFollowing ? .on : .off }
+        if item.action == #selector(toggleAutoScroll(_:)) {
+            item.state = posts.isFollowing ? .on : .off
+            return posts.canFollow
+        }
         if item.action == #selector(submitPost(_:)) {
             return posts.isComposeOpen && window?.attachedSheet == nil && posts.composer.canSend
         }

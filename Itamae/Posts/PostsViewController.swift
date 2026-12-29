@@ -9,6 +9,25 @@ final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
     var didLayoutViewport: () -> Void = {}
     var moveToEnd: () -> Void = {}
+    /// 利用者がキーかドラッグで上へ動かした
+    var userScrolledUp: () -> Void = {}
+
+    // ページ送りは後から動くことがあるので、キーの意味と実際の位置の両方を見る
+    override func keyDown(with event: NSEvent) {
+        let before = visibleRect.minY
+        // ↑、Page Up、Home、⇧Space
+        if before > 0, [126, 116, 115].contains(event.keyCode)
+            || (event.keyCode == 49 && event.modifierFlags.contains(.shift)) { userScrolledUp() }
+        super.keyDown(with: event)
+        if visibleRect.minY < before - 1 { userScrolledUp() }
+    }
+
+    // ドラッグでの選択は、離すまでこの中で動く
+    override func mouseDown(with event: NSEvent) {
+        let before = visibleRect.minY
+        super.mouseDown(with: event)
+        if visibleRect.minY < before - 1 { userScrolledUp() }
+    }
 
     // 標準の末尾への移動は見積もりの位置へ飛ぶので、実際の位置へ直す
     override func moveToEndOfDocument(_ sender: Any?) {
@@ -46,6 +65,22 @@ final class PostTextView: NSTextView {
             return copied
         }
         return pboard.setString(selections.joined(separator: "\n"), forType: type)
+    }
+}
+
+/// 段のあるマウスのホイールは live scroll の通知が来ないことがあるので、ここで受ける
+private final class PostScrollView: NSScrollView {
+    var wheeledUp: () -> Void = {}
+
+    // scrollWheel を足しても、滑らかなスクロールを保つ
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+    override func scrollWheel(with event: NSEvent) {
+        // 指の操作は live scroll の通知で見る。動きは後から付くことがあるので、回した向きで決める
+        if event.phase.isEmpty, event.momentumPhase.isEmpty, event.scrollingDeltaY > 0, contentView.bounds.minY > 0 {
+            wheeledUp()
+        }
+        super.scrollWheel(with: event)
     }
 }
 
@@ -112,7 +147,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private let threadTitle = NSTextField(wrappingLabelWithString: "")
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
     let text = PostTextView(usingTextLayoutManager: true)
-    let scroll = NSScrollView()
+    let scroll: NSScrollView = PostScrollView()
     let composer: ComposeViewController
     /// 列の下端のうち、書き込み欄に隠れる高さ
     private var covered: CGFloat = 0
@@ -129,6 +164,19 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             }
         }
     }
+    private var isAnimating = false
+    /// live scroll の間の、いちばん下まで行った位置
+    private var liveBaseline: CGFloat?
+    var stopAnimation: (NSScrollView) -> Void = { scroll in
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            scroll.contentView.animator().setBoundsOrigin(scroll.contentView.bounds.origin)
+        }
+    }
+    /// 自動スクロールで追いかけているか。保存しない
+    private(set) var isFollowing = false { didSet { onFollowChange() } }
+    var canFollow: Bool { !posts.isEmpty }
+    var onFollowChange: () -> Void = {}
     /// ツリーで文字を選んでいる間に届き、組み直しを待っている内容
     private var held: State?
     /// 番号順に組み直した後で末尾へ移る
@@ -255,6 +303,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         // 貼り付け先でも見たままの文字になるように、文字だけをコピーする
         text.isRichText = false
         text.backgroundColor = .postPage
+        text.userScrolledUp = { [weak self] in self?.stopFollowing() }
+        (scroll as? PostScrollView)?.wheeledUp = { [weak self] in self?.stopFollowing() }
+        for (name, action) in [(NSScrollView.willStartLiveScrollNotification, #selector(liveScrollStarted)),
+                               (NSScrollView.didLiveScrollNotification, #selector(liveScrolled))] {
+            NotificationCenter.default.addObserver(self, selector: action, name: name, object: scroll)
+        }
         text.drawCards = { [weak self] in self?.drawCards(in: $0) }
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
         text.didLayoutViewport = { [weak self] in
@@ -392,7 +446,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     // MARK: - 本文
 
     private func show(_ state: State) {
+        // 読み込みで `canFollow` が変わる
+        defer { onFollowChange() }
         if state.id != shownID {
+            stopFollowing()
             shownID = state.id
             readTask?.cancel()
             closePopover()
@@ -416,6 +473,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
+        // 切り替えたときだけ外す。古い内容が届いても、ツリー中に押した分は残す
+        if state.showsTree, !isTree { stopFollowing() }
         guard !state.posts.isEmpty, state.posts != posts || state.style != style || state.showsTree != isTree
                 || state.mine != mine || state.mediaDisplay != media.display
         else { return }
@@ -439,8 +498,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let anchor = isFirst ? nil : topPost()
         let added = state.posts.count != posts.count
         // ポップアップは下で閉じるので、その前に調べる
-        let follows = preferences.autoScroll && !isFirst && !isTree && !state.showsTree
-            && state.posts.count > posts.count && isReadingEnd
+        let follows = isFollowing && !isFirst && !isTree && !state.showsTree
+            && state.posts.count > posts.count && !isBusy
         closePopover()
         style = state.style
         text.linkTextAttributes = [.foregroundColor: state.style.accentColor, .cursor: NSCursor.pointingHand]
@@ -481,13 +540,46 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         scheduleRead()
     }
 
-    /// 末尾を見ていて、選択もポップアップも入力もしていない
-    private var isReadingEnd: Bool {
+    /// 選択、ポップアップ、入力の間は、追いかける動きを待つ
+    private var isBusy: Bool {
         // 送信に成功した後は本文が空でフォーカスだけ残るので、自分のレスには付いていく
         let isTyping = (view.window?.firstResponder as? NSView)?.isDescendant(of: composer.view) == true
             && (!composer.body.string.isEmpty || composer.isComposing)
-        return isAtEnd
-            && text.selectedRange().length == 0 && popover == nil && !(isComposeOpen && isTyping)
+        return text.selectedRange().length > 0 || popover != nil || (isComposeOpen && isTyping)
+    }
+
+    func follow() {
+        guard canFollow else { return }
+        isFollowing = true
+        // 開いた直後の読み込みで、新着の境目へ戻さない
+        openedAt = nil
+        jumpToEnd()
+    }
+
+    func stopFollowing() {
+        guard isFollowing else { return }
+        jumpsToEnd = false
+        if isAnimating {
+            isAnimating = false
+            stopAnimation(scroll)
+        }
+        isFollowing = false
+    }
+
+    @objc private func liveScrollStarted() {
+        if isAnimating {
+            isAnimating = false
+            stopAnimation(scroll)
+        }
+        liveBaseline = clamped(clip.bounds.minY)
+    }
+
+    // 跳ね返りと、見積もり直しで下端が縮むのは、上への操作にしない
+    @objc private func liveScrolled() {
+        guard let baseline = liveBaseline else { return }
+        let y = clamped(clip.bounds.minY)
+        if y < clamped(baseline) - 1 { stopFollowing() }
+        liveBaseline = max(baseline, y)
     }
 
     func jumpToEnd() {
@@ -497,10 +589,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     private func scrollToEnd() {
         guard !reducesMotion(), let end = endTop() else { return move { [self] in endTop() } }
-        let y = clamped(end)
+        let y = clamped(end), wasFollowing = isFollowing
+        isAnimating = true
         animate(scroll, y) { [weak self] in
-            // 動いている間に利用者が動かしていれば、引き戻さない
-            guard let self, abs(clip.bounds.minY - y) < 1 else { return }
+            // 動いている間に利用者が動かすか止めるかしていれば、引き戻さない
+            guard let self else { return }
+            isAnimating = false
+            guard isFollowing == wasFollowing, abs(clip.bounds.minY - y) < 1 else { return }
             move { [self] in endTop() }
         }
     }
@@ -928,12 +1023,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     /// 見出しを画面の上端の近くにする
     private func show(post: Int) {
         guard ranges[post] != nil else { return }
+        stopFollowing()
         move { [self] in top(of: post).map { $0 - Self.margin } }
     }
 
     func jumpToFirstUnread() {
         guard isTree else {
-            if divider != nil { move { [self] in dividerTop() } }
+            if divider != nil {
+                stopFollowing()
+                move { [self] in dividerTop() }
+            }
             return
         }
         guard let firstNew else { return }
@@ -967,6 +1066,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         guard let first else { return }
         // 選んだ後にスクロールして画面の外にあれば、戻してから出す
         if let rect = rects(first).first, !readable.intersects(rect) {
+            stopFollowing()
             move { [self] in rects(first).first.map { $0.minY - Self.margin } }
         }
         showPopover(targets, at: first)

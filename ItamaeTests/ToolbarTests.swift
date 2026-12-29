@@ -15,7 +15,8 @@ import Testing
     private(set) var model: AppModel!
     let controller: MainWindowController
 
-    init() {
+    init(oldAutoScroll: Bool = false) {
+        if oldAutoScroll { UserDefaults(suiteName: suite)!.set(true, forKey: "autoScroll") }
         preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
         weak var this: Main?
         model = AppModel(directory: folder, transport: transport, preferences: preferences, version: "0.1.0",
@@ -129,10 +130,13 @@ import Testing
         let refresh = try #require(try m.item("autoRefresh").view as? NSButton)
         let follow = try #require(try m.item("autoScroll").view as? NSButton)
         #expect(refresh.accessibilityLabel() == "自動更新" && follow.accessibilityLabel() == "自動スクロール")
-        #expect(refresh.state == .off && follow.state == .off && follow.isEnabled)
+        #expect(refresh.state == .off && follow.state == .off && !follow.isEnabled)
+        await m.transport.set(datURL(viewA), dat(2))
+        await m.model.open(viewA, host: host)
+        try await m.wait { follow.isEnabled }
         refresh.performClick(nil)
         follow.performClick(nil)
-        #expect(m.preferences.autoRefresh && m.preferences.autoScroll)
+        #expect(m.preferences.autoRefresh && m.posts.isFollowing)
         #expect(refresh.state == .on && follow.state == .on)
 
         let items = try #require(NSApp.mainMenu?.item(withTitle: "表示")?.submenu)
@@ -146,7 +150,19 @@ import Testing
         #expect(m.controller.validateMenuItem(followEntry) && followEntry.state == .on)
         m.controller.toggleAutoRefresh(nil)
         try await m.wait { refresh.state == .off }
+        // 利用者の操作でオフになったら、ボタンも戻る
+        m.posts.stopFollowing()
+        #expect(follow.state == .off && follow.contentTintColor == nil)
+    }
 
+    @Test func 自動スクロールは保存せず古い設定も読まない() async throws {
+        let m = Main(oldAutoScroll: true); defer { m.clean() }
+        let defaults = UserDefaults(suiteName: m.suite)!
+        try await m.open(60)
+        #expect(!m.posts.isFollowing && m.y == 0)
+        defaults.removeObject(forKey: "autoScroll")
+        m.controller.toggleAutoScroll(nil)
+        #expect(m.posts.isFollowing && defaults.object(forKey: "autoScroll") == nil)
     }
 
     @Test func 自動スクロールをオンにすると途中からでも末尾へ移り新着に付いていきオフでは動かない() async throws {
@@ -154,51 +170,42 @@ import Testing
         try await m.open(60)
         m.scroll(to: 0)
         m.controller.toggleAutoScroll(nil)
-        #expect(m.preferences.autoScroll && m.bottom > 100 && abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
+        #expect(m.posts.isFollowing && m.bottom > 100 && abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
         try await m.arrive(70)
         #expect(abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
         m.scroll(to: 40)
         m.controller.toggleAutoScroll(nil)
-        #expect(!m.preferences.autoScroll && m.y == 40)
+        #expect(!m.posts.isFollowing && m.y == 40)
     }
 
-    @Test(arguments: [false, true]) func ツリーで押すと番号順にしてオンにし末尾へ移る(wasOn: Bool) async throws {
+    @Test func ツリーで押すと番号順にしてオンにし末尾へ移る() async throws {
         let m = Main(); defer { m.clean() }
         m.preferences.showsTree = true
-        m.preferences.autoScroll = wasOn
         await m.transport.set(datURL(viewA), dat(60) { $0 == 60 ? "&gt;&gt;1" : "本文\($0)" })
         await m.model.open(viewA, host: host)
         try await m.wait { m.posts.ranges.count == 60 }
         #expect(!m.isNumberOrder)
         let follow = try #require(try m.item("autoScroll").view as? NSButton)
-        try await m.wait { follow.state == .off }
+        #expect(follow.state == .off)
         m.scroll(to: 0)
         follow.performClick(nil)
-        #expect(!m.preferences.showsTree && m.preferences.autoScroll && follow.state == .on)
+        #expect(!m.preferences.showsTree && m.posts.isFollowing && follow.state == .on)
         try await m.wait { m.isNumberOrder && abs(m.y - m.bottom) < 1 }
         try await Task.sleep(for: .milliseconds(50))
         #expect(m.bottom > 100 && abs(m.y - m.bottom) < 1, "\(m.y) \(m.bottom)")
+        #expect(m.posts.isFollowing && follow.state == .on)
     }
 
-    @Test func ツリーではオンのままでもオフの形で番号順に戻すとオンの形() async throws {
-        let m = Main(); defer { m.clean() }
-        let follow = try #require(try m.item("autoScroll").view as? NSButton)
-        let entry = NSMenuItem(title: "", action: #selector(MainWindowController.toggleAutoScroll(_:)), keyEquivalent: "")
-        m.preferences.autoScroll = true
-        m.preferences.showsTree = true
-        try await m.wait { follow.state == .off }
-        #expect(follow.isEnabled && m.controller.validateMenuItem(entry) && entry.state == .off)
-        m.preferences.showsTree = false
-        try await m.wait { follow.state == .on }
-        #expect(m.controller.validateMenuItem(entry) && entry.state == .on)
-    }
-
-    @Test(arguments: [false, true]) func スレを開いていないときにオンにしても後で開くスレは飛ばない(tree: Bool) async throws {
+    @Test(arguments: [false, true]) func スレを開いていないときは押してもオンにならない(tree: Bool) async throws {
         let m = Main(); defer { m.clean() }
         m.preferences.showsTree = tree
+        let follow = try #require(try m.item("autoScroll").view as? NSButton)
+        let entry = NSMenuItem(title: "", action: #selector(MainWindowController.toggleAutoScroll(_:)), keyEquivalent: "")
         m.controller.toggleAutoScroll(nil)
-        #expect(m.preferences.autoScroll && !m.preferences.showsTree)
+        #expect(!m.posts.isFollowing && m.preferences.showsTree == tree)
+        #expect(!follow.isEnabled && follow.state == .off && !m.controller.validateMenuItem(entry))
+        m.preferences.showsTree = false
         try await m.open(60)
-        #expect(m.y == 0 && m.bottom > 100, "\(m.y) \(m.bottom)")
+        #expect(!m.posts.isFollowing && m.y == 0 && m.bottom > 100, "\(m.y) \(m.bottom)")
     }
 }
