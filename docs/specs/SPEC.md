@@ -652,10 +652,12 @@ Itamae/
 ├── compose.yaml                 開発用の Docker
 ├── .github/
 │   └── workflows/
-│       └── ci.yml               PR と main で必ず動く検査
+│       ├── ci.yml               PR と main で必ず動く検査
+│       └── pages.yml            紹介サイトを公開する（手動）
 ├── Config/
 │   └── Version.xcconfig         バージョン番号の唯一の置き場所
 ├── Itamae.xcodeproj/
+├── site/                        紹介サイト（画像は docs/images/ から公開時に写す）
 ├── ItamaeTests/                 アプリ本体のテスト（Mac で実行）
 ├── Itamae/                      アプリ本体（Mac でビルド）
 │   ├── App/                     起動、ウインドウ、メニュー、自動更新、返信の通知、設定の値、アプリの削除
@@ -679,15 +681,18 @@ Itamae/
 │   └── Tests/ItamaeCoreTests/   通信・解析・保存のテスト
 ├── scripts/
 │   ├── core-test.sh             サーバーの Docker で Core をテスト
-│   └── release.sh               ビルド、簡易署名、dmg 作成
+│   ├── release.sh               ビルド、簡易署名、dmg 作成
+│   └── site.sh                  紹介サイトの公開物を _site/ に作る
 └── docs/
     ├── images/                  README の画像（見本のデータで撮る）
     ├── specs/
     │   └── SPEC.md              この文書
+    ├── images/                  README と紹介サイトの画像
     ├── superpowers/plans/       実装の計画書
     └── mockups/
         ├── ui-samples.html      画面の見本 5案
-        └── icon-samples.html    アイコンの見本 5案
+        ├── icon-samples.html    アイコンの見本 5案
+        └── site-*               紹介サイトの見本 3案（C を採用）
 ```
 
 テストには作り物のデータだけを使い、実際の書き込みを入れない。他人の投稿を公開リポジトリに含めないため。
@@ -869,6 +874,16 @@ PR の本文に書くこと: 何を変えたか、なぜか、どう確かめた
 - 後の版は、前の版が Application Support に書いたファイルと `UserDefaults` の値を読み、書き直せた。前の版に戻しても同じだった。
 - 保存データの読み書きで失敗はなく、システムの記録にも保存データへのアクセスの拒否はなかった。このため Sandbox は有効のままにする。
 - 手元で作ったアプリでの結果で、隔離の印が付いた版と、ほかの版の macOS では確かめていない。
+
+### 紹介サイト（HP）
+
+- アドレスは https://ninjin0802.github.io/Itamae/ 。置き場所はリポジトリの `site/`。下の階層に置くので、ページ内は相対パスを使う。
+- 画像は `docs/images/` の1か所に置き、`scripts/site.sh` が公開物の `_site/` へ写す。
+- 開くと画面いっぱいののれんが、真ん中から左右へかき分けたように開き、上の端に残る（約2秒）。
+  - クリック、タッチ、スクロール、キーで飛ばせる。同じタブの再訪と、`#` 付きのアドレスでは繰り返さない。「のれんをもう一度見る」で見返せる。
+  - 動きを減らす設定では、開いた形で表示する。JavaScript や WebGL がなくても、失敗しても、中身は読める。
+- アクセス解析、Cookie、外部の読み込み（ライブラリ、CDN、Web フォント）は使わない。
+- 公開は 0.1.0 の配布と同時に、GitHub Actions の `pages.yml` を手動で動かす。
 
 ## 12. ライセンスとクレジット
 
