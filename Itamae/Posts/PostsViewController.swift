@@ -49,7 +49,14 @@ final class PostTextView: NSTextView {
     override func moveToBeginningOfDocument(_ sender: Any?) { moveToStart() }
 
     // 公開されたのは macOS 27 からなので、26 では親にあるときだけ呼ぶ
-    override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
+    // 宣言も 27 の SDK からなので、26 の SDK（CI の Xcode 26）では override を付けない
+    #if compiler(>=6.4)
+    override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) { didLayout(controller) }
+    #else
+    @objc func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) { didLayout(controller) }
+    #endif
+
+    private func didLayout(_ controller: NSTextViewportLayoutController) {
         let selector = #selector(NSTextViewportLayoutControllerDelegate.textViewportLayoutControllerDidLayout(_:))
         if let method = class_getInstanceMethod(NSTextView.self, selector) {
             typealias Function = @convention(c) (AnyObject, Selector, NSTextViewportLayoutController) -> Void
