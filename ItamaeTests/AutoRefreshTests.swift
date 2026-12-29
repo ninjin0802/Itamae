@@ -67,10 +67,8 @@ import Testing
         s.now += waits[count - 1]
         resume(count - 1)
         for _ in 0..<500 {
-            // 一覧の自動の取得は読み込み中にならないので、次の予定か知らせが出るまで待つ
-            let done = list ? waits.count > count || s.model.notice != nil
-                : !s.model.isLoadingThread && (isIdle || waits.count > count)
-            if await requests > before, done { return await settle() }
+            // 自動の取得は読み込み中にならないので、次の予定か知らせが出るまで待つ
+            if await requests > before, waits.count > count || s.model.notice != nil { return await settle() }
             try await Task.sleep(for: .milliseconds(10))
         }
         Issue.record("取得が終わらない")
@@ -218,17 +216,92 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         try await t.s.wait { !t.s.model.isLoading && t.s.model.notice == "インターネットに接続できません" }
     }
 
+    @Test func スレの自動の取得は読み込み中を出さず重ねず手動を重ねたら出して失敗を知らせる() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        let model: AppModel = t.s.model
+        await t.s.transport.hold(datURL(viewA))
+        t.s.now += 30
+        let auto = Task { await model.autoRefresh() }
+        await t.s.transport.waitFor(datURL(viewA))
+        #expect(!model.isLoading && !model.isLoadingThread && !model.isLoading(viewA))
+        let before = await t.requests
+        _ = await model.autoRefresh()
+        #expect(await t.requests == before)
+        await model.refresh()
+        #expect(model.isLoading && model.isLoadingThread && model.isLoading(viewA))
+        #expect(await t.requests == before)
+        await t.s.transport.remove(datURL(viewA))
+        await t.s.transport.release(datURL(viewA))
+        _ = await auto.value
+        #expect(!model.isLoading && model.notice == "インターネットに接続できません" && model.canRetry)
+
+        await t.s.transport.set(datURL(viewA), dat(3))
+        await t.s.transport.hold(datURL(viewA))
+        t.s.now += 30
+        let manual = Task { await model.refresh() }
+        await t.s.transport.waitFor(datURL(viewA))
+        #expect(model.isLoading && model.isLoadingThread)
+        await t.s.transport.release(datURL(viewA))
+        await manual.value
+        #expect(!model.isLoading)
+    }
+
+    @Test(arguments: [viewA, viewB]) func 返信の確認も読み込み中を出さない(id: ThreadID) async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        let model: AppModel = t.s.model
+        await t.s.transport.set(datURL(id), dat(3))
+        await t.s.transport.hold(datURL(id))
+        t.s.now += 300
+        let check = Task { await model.checkReplies(id, host: host) }
+        await t.s.transport.waitFor(datURL(id))
+        #expect(!model.isLoading && !model.isLoading(id))
+        await t.s.transport.release(datURL(id))
+        _ = await check.value
+    }
+
+    @Test func 新着がなければスレ一覧とレスの行を作り直さない() async throws {
+        let m = Main(); defer { m.clean() }
+        let list = m.controller.threadList
+        // 勢いが時刻で変わる大きさのレス数
+        let busy = (1...3).map { "\(1_700_000_000 + $0).dat<>題\($0) (100000)\n" }.joined()
+        list.loadViewIfNeeded()
+        await m.transport.set(listURL(soft), busy)
+        await m.model.select(.board(soft))
+        try await m.open(3)
+        try await m.wait { list.rows.count == 3 && list.table.selectedRow >= 0 }
+        for _ in 0..<50 { await Task.yield() }
+        m.controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let cell = try #require(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        nonisolated(unsafe) var edits = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification, object: m.posts.text.textStorage, queue: nil
+        ) { _ in edits += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let requests = await m.transport.requests.count
+        // 勢いが変わるだけの時間がたっている
+        m.now += 10_000_000
+        _ = await m.model.autoRefresh()
+        for _ in 0..<50 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await m.transport.requests.count == requests + 1)
+        #expect(list.table.view(atColumn: 0, row: 0, makeIfNecessary: false) === cell && edits == 0)
+    }
+
     @Test func 一覧は差分がなければ描き直さない() async throws {
         let m = Main(); defer { m.clean() }
         let list = m.controller.threadList
+        // 勢いが時刻で変わる大きさのレス数
+        let busy = (1...3).map { "\(1_700_000_000 + $0).dat<>題\($0) (100000)\n" }.joined()
         list.loadViewIfNeeded()
-        await m.transport.set(listURL(soft), subjects(3))
+        await m.transport.set(listURL(soft), busy)
         await m.model.select(.board(soft))
         try await m.wait { list.rows.count == 3 }
         m.controller.window?.contentView?.layoutSubtreeIfNeeded()
         let cell = try #require(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true))
         // 勢いが変わるだけの時間がたっても、同じ内容なら作り直さない
-        m.now += 100_000
+        m.now += 10_000_000
         _ = await m.model.autoRefreshList()
         for _ in 0..<50 { await Task.yield() }
         #expect(await m.transport.requests.count == 2)

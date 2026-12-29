@@ -118,6 +118,24 @@ private actor Server: HTTPTransport {
         #expect(await f.server.requests.last?.url?.absoluteString == datURL(a))
     }
 
+    @Test func スレの自動の取得が走っていたら終わるのを待ってから更新する() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        f.write("本文")
+        f.now += 30
+        await f.server.hold(datURL(a))
+        let auto = Task { await f.model.autoRefresh() }
+        await f.server.waitFor(datURL(a))
+        let task = Task { await f.model.submitDraft() }
+        for _ in 0..<500 where await f.server.posts.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        f.now += 11
+        await f.server.release(datURL(a))
+        _ = await auto.value
+        await task.value
+        #expect(await f.server.datCount == 3)
+    }
+
     @Test func 待つ間に別のスレへ移ったら更新しない() async {
         let f = Fixture(); defer { f.clean() }
         await f.open()

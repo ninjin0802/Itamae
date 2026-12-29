@@ -116,7 +116,7 @@ enum PostingState: Equatable {
     private var state = AppState()
     private var listed: [ThreadSummary] = []
     private var loading: Set<Request> = []
-    /// 自動で取っている一覧。画面を描き直さないように、観測させず `loading` にも入れない
+    /// 裏で取っているもの（自動更新、返信の確認）。画面を描き直さないように、観測させず `loading` にも入れない
     @ObservationIgnored private var quiet: Set<Request> = []
     /// 走っている取得の終わりを待つもの
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<Void, Never>]] = [:]
@@ -756,7 +756,7 @@ enum PostingState: Equatable {
 
     private func reload(afterPostingTo id: ThreadID) async {
         // 送る前から走っている取得には自分のレスが入らないことがあるので、終わるのを待つ
-        while loading.contains(.thread(id)) {
+        while loading.contains(.thread(id)) || quiet.contains(.thread(id)) {
             await withCheckedContinuation { waiting[.thread(id), default: []].append($0) }
         }
         let wait = await gate.waitTime(for: .thread(id), now: now(), success: preferences.refreshInterval)
@@ -852,7 +852,7 @@ enum PostingState: Equatable {
         guard !loading.contains(request), !quiet.contains(request) else { return 0 }
         if auto { quiet.insert(request) } else { loading.insert(request) }
         defer {
-            loading.remove(request)
+            if loading.contains(request) { loading.remove(request) }
             quiet.remove(request)
             waiting.removeValue(forKey: request)?.forEach { $0.resume() }
         }
@@ -898,9 +898,17 @@ enum PostingState: Equatable {
                             auto: Bool = false, countsFailure: Bool = true) async -> TimeInterval? {
         let request = Request.thread(id)
         var isOpen: Bool { thread?.id == id }
-        guard loading.insert(request).inserted else { return 0 }
+        let background = auto || !countsFailure
+        // 裏の取得中に頼まれたら、その結果を頼まれた分として知らせる
+        if !background, quiet.remove(request) != nil {
+            loading.insert(request)
+            return 0
+        }
+        guard !loading.contains(request), !quiet.contains(request) else { return 0 }
+        if background { quiet.insert(request) } else { loading.insert(request) }
         defer {
-            loading.remove(request)
+            if loading.contains(request) { loading.remove(request) }
+            quiet.remove(request)
             waiting.removeValue(forKey: request)?.forEach { $0.resume() }
         }
         let wait = await gate.waitTime(for: request, now: now(), success: preferences.refreshInterval,
@@ -920,7 +928,8 @@ enum PostingState: Equatable {
             await gate.recordSuccess(request, now: now())
             reasons[request] = nil
             // 取れたのだから、過去ログではなかった
-            if result != .gone, state.gone.remove(id.storageKey) != nil {
+            if result != .gone, state.gone.contains(id.storageKey) {
+                state.gone.remove(id.storageKey)
                 changed()
                 if isOpen {
                     thread?.isGone = false
@@ -954,13 +963,14 @@ enum PostingState: Equatable {
                 remember(id, host: host, log: log, lastModified: lastModified, openedAt: openedAt)
                 if isOpen {
                     added = log.posts.count > thread?.posts.count ?? 0
-                    show(log, auto: auto)
+                    show(log, auto: quiet.contains(request))
                 }
                 find(started, in: log.posts, of: id)
                 // 自分のレスの番号が分かった後で調べる
                 report(log.posts, of: id, after: previous)
             }
             if isOpen {
+                let auto = quiet.contains(request)
                 // 自動の取得が成功したら、前の失敗の知らせは古い
                 if auto, failure?.request == request, notice == failure?.message { notice = nil }
                 didFetch(added, nil, auto)
@@ -969,6 +979,7 @@ enum PostingState: Equatable {
             await gate.recordFailure(request, now: now())
             reasons[request] = Self.message("読み込めませんでした", error)
             if isOpen {
+                let auto = quiet.contains(request)
                 // 自動の失敗は、止めるときにだけ知らせる
                 if !auto { fail(request, error) }
                 if !auto || countsFailure { didFetch(false, error, auto) }
@@ -1008,7 +1019,8 @@ enum PostingState: Equatable {
         }
         if !log.title.isEmpty { open.title = log.title }
         open.posts = log.posts
-        thread = open
+        // 同じ内容なら渡し直さない
+        if open.posts != thread?.posts || open.title != thread?.title { thread = open }
         if tabs[tabIndex].title != open.title {
             tabs[tabIndex].title = open.title
             saveTabs()
