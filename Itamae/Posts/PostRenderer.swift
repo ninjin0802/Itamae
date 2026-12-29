@@ -8,6 +8,8 @@ extension NSAttributedString.Key {
     static let postAnchor = NSAttributedString.Key("itamaeAnchor")
     static let postLink = NSAttributedString.Key("itamaeLink")
     static let postThread = NSAttributedString.Key("itamaeThread")
+    /// NG で畳んだレスの `表示`
+    static let postReveal = NSAttributedString.Key("itamaeReveal")
 }
 
 extension NSColor {
@@ -44,6 +46,7 @@ enum PostRenderer {
     /// `posts` は表示する順
     @MainActor static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
                        mine: Set<Int> = [], media: MediaContext? = nil,
+                       ng: [Int: NGEntry.Kind] = [:], hidesNG: Bool = false, canReveal: Bool = true,
                        body parse: (Post) -> [PostSegment] = { PostBody.parse($0.rawBody) }) -> RenderedThread {
         let size = style.fontSize
         let font = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
@@ -111,6 +114,9 @@ enum PostRenderer {
             append("\n", attributes)
         }
         for post in posts {
+            let reason = ng[post.number]
+            // 完全に隠すレスは、番号を詰めずに飛ばす
+            if reason != nil, hidesNG { continue }
             let start = text.length
             let indent = indents[post.number] ?? 0
             let head = indented(head, indent), plain = indented(plain, indent)
@@ -119,6 +125,16 @@ enum PostRenderer {
             number[.font] = NSFont.systemFont(ofSize: (size * 0.87).rounded(), weight: .bold)
             number[.foregroundColor] = NSColor.labelColor
             append("\(post.number)", number)
+            if let reason {
+                append("　NG（\(reason.title)）", head)
+                if canReveal {
+                    append("　", head)
+                    link("表示", .postReveal, post.number, target: "表示", in: head)
+                }
+                append("\n", head)
+                ranges[post.number] = NSRange(location: start, length: text.length - start)
+                continue
+            }
             var tag = head
             tag[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .semibold)
             tag[.foregroundColor] = style.accentColor

@@ -65,11 +65,13 @@ final class SettingsWindowController: NSWindowController {
     let reset = NSButton(title: "初期設定に戻す", target: nil, action: nil)
     let status = NSTextField(wrappingLabelWithString: "")
     var confirm: (NSAlert) async -> Bool = { _ in false }
+    let ng: NGSettings
 
     init(model: AppModel, preferences: Preferences, cookies: HTTPCookieStorage) {
         self.model = model
         self.preferences = preferences
         self.cookies = cookies
+        ng = NGSettings(model: model, preferences: preferences)
         super.init(window: nil)
         makeControls()
 
@@ -86,6 +88,9 @@ final class SettingsWindowController: NSWindowController {
             ("ログの合計サイズ", NSStackView(views: [logSize, deleteLogs])), ("Cookie", deleteCookies),
             ("設定", reset), ("", status),
         ])
+        addTab("NG", "nosign", [
+            ("隠し方", ng.hiding), ("一覧", ng.scroll), ("登録", ng.addRow), ("", ng.remove),
+        ], height: 300)
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
@@ -95,6 +100,7 @@ final class SettingsWindowController: NSWindowController {
             guard let window else { return false }
             return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
         }
+        ng.confirm = confirm
 
         show(state)
         refreshLogSize()
@@ -168,7 +174,7 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
-    private func addTab(_ title: String, _ symbol: String, _ fields: [(String, NSView)]) {
+    private func addTab(_ title: String, _ symbol: String, _ fields: [(String, NSView)], height: CGFloat = 230) {
         let grid = NSGridView(views: fields.map { field in
             let label = NSTextField(labelWithString: field.0.isEmpty ? "" : "\(field.0):")
             if !field.0.isEmpty { field.1.setAccessibilityLabel(field.0) }
@@ -180,7 +186,7 @@ final class SettingsWindowController: NSWindowController {
         grid.translatesAutoresizingMaskIntoConstraints = false
         let pane = NSViewController()
         pane.title = title
-        pane.view = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 230))
+        pane.view = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: height))
         pane.preferredContentSize = pane.view.frame.size
         pane.view.addSubview(grid)
         NSLayoutConstraint.activate([

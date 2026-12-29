@@ -15,9 +15,10 @@ final class PostPopover: NSGlassEffectView {
     private(set) var fittingHeight: CGFloat = 0
 
     /// `posts` は実際にあるレスだけ
-    init(posts: [Post], style: PostStyle, mine: Set<Int>, width: CGFloat) {
+    init(posts: [Post], style: PostStyle, mine: Set<Int>, ng: [Int: NGEntry.Kind] = [:], width: CGFloat) {
         super.init(frame: .zero)
-        let rendered = PostRenderer.render(Array(posts.prefix(Self.limit)), style: style, mine: mine)
+        let rendered = PostRenderer.render(Array(posts.prefix(Self.limit)), style: style, mine: mine,
+                                           ng: ng, canReveal: false)
         let text = NSMutableAttributedString(attributedString: rendered.text)
         let all = NSRange(location: 0, length: text.length)
         text.removeAttribute(.link, range: all)
