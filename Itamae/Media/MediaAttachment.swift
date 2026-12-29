@@ -82,6 +82,9 @@ final class MediaAttachment: NSTextAttachment {
     override func attachmentBounds(for attributes: [NSAttributedString.Key: Any], location: any NSTextLocation,
                                    textContainer: NSTextContainer?, proposedLineFragment: CGRect,
                                    position: CGPoint) -> CGRect {
+        // 親を呼ぶと、配置のときに View の係ができる。呼ばないと描くときまでできず、View が本文に置かれない
+        _ = super.attachmentBounds(for: attributes, location: location, textContainer: textContainer,
+                                   proposedLineFragment: proposedLineFragment, position: position)
         let indent = (attributes[.paragraphStyle] as? NSParagraphStyle)?.headIndent ?? 0
         let width = (textContainer?.size.width ?? proposedLineFragment.width) - indent
         return CGRect(x: 0, y: 0, width: max(1, min(Self.size.width, width)), height: Self.size.height)

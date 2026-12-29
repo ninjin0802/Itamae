@@ -66,7 +66,7 @@ final class FakeMedia: URLProtocol, @unchecked Sendable {
     }
 }
 
-private func png(_ width: Int, _ height: Int) -> Data {
+func png(_ width: Int, _ height: Int) -> Data {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
