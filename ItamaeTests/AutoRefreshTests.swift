@@ -5,17 +5,20 @@ import Testing
 
 /// 待ちを手で進める自動更新
 @MainActor private final class Timed {
-    let s = Screen()
+    let s: Screen
+    let list: Bool
     let auto: AutoRefresh
     var visible = true
     /// 頼まれた待ちの秒数
     private(set) var waits: [Double] = []
     private var sleepers: [CheckedContinuation<Void, Never>?] = []
 
-    init(on: Bool = true) {
+    init(on: Bool = true, list: Bool = false, screen: Screen? = nil) {
+        s = screen ?? Screen()
+        self.list = list
         s.preferences.autoRefresh = on
         weak var this: Timed?
-        auto = AutoRefresh(model: s.model, preferences: s.preferences, now: { this?.s.now ?? Date() })
+        auto = AutoRefresh(model: s.model, preferences: s.preferences, now: { this?.s.now ?? Date() }, list: list)
         this = self
         auto.isWindowVisible = { this?.visible ?? false }
         auto.sleep = { duration in
@@ -38,6 +41,15 @@ import Testing
         await settle()
     }
 
+    /// 板を選んで、一覧の予定が待ちに入るまで待つ
+    func select(_ board: Board = soft, _ body: String = subjects(3)) async throws {
+        await s.transport.set(listURL(board), body)
+        let before = waits.count
+        await s.model.select(.board(board))
+        try await s.wait { self.waits.count > before }
+        await settle()
+    }
+
     /// 取り消された予定の後ろにある、今の予定が待ちに入るまで譲る
     func settle() async {
         for _ in 0..<50 { await Task.yield() }
@@ -55,7 +67,10 @@ import Testing
         s.now += waits[count - 1]
         resume(count - 1)
         for _ in 0..<500 {
-            if await requests > before, !s.model.isLoadingThread, isIdle || waits.count > count { return await settle() }
+            // 一覧の自動の取得は読み込み中にならないので、次の予定か知らせが出るまで待つ
+            let done = list ? waits.count > count || s.model.notice != nil
+                : !s.model.isLoadingThread && (isIdle || waits.count > count)
+            if await requests > before, done { return await settle() }
             try await Task.sleep(for: .milliseconds(10))
         }
         Issue.record("取得が終わらない")
@@ -72,39 +87,310 @@ import Testing
     }
 }
 
+private let soft = Board(name: "板", host: host, directory: "soft")
+private let news = Board(name: "別の板", host: host, directory: "news")
+private func listURL(_ board: Board) -> String { "https://\(host)/\(board.directory)/subject.txt" }
+private func subjects(_ keys: [Int]) -> String { keys.map { "\(1_700_000_000 + $0).dat<>題\($0) (1)\n" }.joined() }
+private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
+
 @MainActor struct AutoRefreshTests {
-    @Test func 設定は初めオフで覚えて戻せる() {
+    @Test func 設定は初めオンでオフは覚え戻すとオン() {
         let s = Screen(); defer { s.clean() }
-        #expect(!s.preferences.autoRefresh)
-        s.preferences.autoRefresh = true
+        #expect(s.preferences.autoRefresh)
+        s.preferences.autoRefresh = false
         let saved = Preferences(defaults: UserDefaults(suiteName: s.suite)!)
-        #expect(saved.autoRefresh)
+        #expect(!saved.autoRefresh)
         s.preferences.reset()
-        #expect(!s.preferences.autoRefresh)
+        #expect(s.preferences.autoRefresh)
     }
 
-    @Test func 新着がなければ間隔を延ばしあれば30秒に戻す() async throws {
+    @Test func 一覧は変化がなければ間隔を延ばしあれば15秒に戻す() async throws {
+        let t = Timed(list: true); defer { t.clean() }
+        try await t.select()
+        #expect(t.waits.last == 15)
+        for wait in [30.0, 60, 60] {
+            try await t.fire()
+            #expect(t.waits.last == wait)
+        }
+        await t.s.transport.set(listURL(soft), subjects(4))
+        try await t.fire()
+        #expect(t.waits.last == 15 && t.s.model.threads.count == 4)
+
+        // 並びが変わっただけなら、変化に数えない
+        await t.s.transport.set(listURL(soft), subjects([4, 3, 2, 1]))
+        try await t.fire()
+        #expect(t.waits.last == 30)
+        t.s.now += 20
+        await t.s.model.refresh()
+        await t.settle()
+        #expect(t.waits.last == 15)
+    }
+
+    @Test func 一覧は見えない間とオフの間は取らない() async throws {
+        let t = Timed(list: true); defer { t.clean() }
+        try await t.select()
+        let before = await t.requests
+        t.visible = false
+        t.auto.schedule()
+        #expect(t.isIdle)
+        t.visible = true
+        t.auto.screensAsleep = true
+        #expect(t.isIdle)
+        t.auto.screensAsleep = false
+        t.s.preferences.autoRefresh = false
+        try await t.s.wait { t.isIdle }
+        t.s.now += 500
+        t.resumeAll()
+        await t.settle()
+        #expect(await t.requests == before)
+        t.s.preferences.autoRefresh = true
+        try await t.s.wait { !t.isIdle }
+    }
+
+    @Test func 板を切り替えたら前の板は取らず板でなければ止まる() async throws {
+        let t = Timed(list: true); defer { t.clean() }
+        try await t.select(soft)
+        try await t.fire()
+        try await t.select(news)
+        #expect(t.waits.last == 15)
+        let before = await t.requests
+        t.s.now += 500
+        // 取り消した前の予定を起こしても、何も取らない
+        try await t.fire()
+        #expect(await t.s.transport.requests.dropFirst(before) == [listURL(news)])
+
+        await t.s.model.select(.saved)
+        try await t.s.wait { t.isIdle }
+    }
+
+    @Test func 一覧は続けて3回失敗したら止めて手動の成功で再開する() async throws {
+        let t = Timed(list: true); defer { t.clean() }
+        try await t.select()
+        await t.s.transport.remove(listURL(soft))
+        for wait in [30.0, 60] {
+            try await t.fire()
+            #expect(t.waits.last == wait && t.s.model.notice == nil)
+        }
+        try await t.fire()
+        #expect(t.isIdle && t.s.model.threads.count == 3)
+        #expect(t.s.model.notice == "自動更新を止めました。インターネットに接続できません" && t.s.model.canRetry)
+
+        await t.s.transport.set(listURL(soft), subjects(3))
+        t.s.now += 300
+        await t.s.model.retry()
+        #expect(t.s.model.notice == nil)
+        try await t.s.wait { !t.isIdle && t.waits.last == 15 }
+    }
+
+    @Test func スレと一覧は片方が止まってももう片方は続く() async throws {
+        let s = Screen()
+        let thread = Timed(screen: s), list = Timed(list: true, screen: s)
+        defer { list.visible = false; list.auto.schedule(); list.resumeAll(); thread.clean() }
+        try await list.select()
+        try await thread.open()
+        await s.transport.remove(listURL(soft))
+        for _ in 0..<3 { try await list.fire() }
+        #expect(list.isIdle && !thread.isIdle)
+        try await thread.fire()
+        #expect(!thread.isIdle && list.isIdle)
+
+        await s.transport.set(listURL(soft), subjects(3))
+        s.now += 300
+        await s.model.refresh(list: true)
+        try await s.wait { !list.isIdle }
+        await s.transport.remove(datURL(viewA))
+        for _ in 0..<3 { try await thread.fire() }
+        #expect(thread.isIdle && !list.isIdle)
+    }
+
+    @Test func 一覧の自動の取得は読み込み中を出さず手動を重ねたら出す() async throws {
+        let t = Timed(list: true); defer { t.clean() }
+        try await t.select()
+        await t.s.transport.hold(listURL(soft))
+        t.s.now += 60
+        t.resumeAll()
+        await t.s.transport.waitFor(listURL(soft))
+        #expect(!t.s.model.isLoading)
+        await t.s.model.refresh()
+        #expect(t.s.model.isLoading)
+        await t.s.transport.remove(listURL(soft))
+        await t.s.transport.release(listURL(soft))
+        try await t.s.wait { !t.s.model.isLoading && t.s.model.notice == "インターネットに接続できません" }
+    }
+
+    @Test func 一覧は差分がなければ描き直さない() async throws {
+        let m = Main(); defer { m.clean() }
+        let list = m.controller.threadList
+        list.loadViewIfNeeded()
+        await m.transport.set(listURL(soft), subjects(3))
+        await m.model.select(.board(soft))
+        try await m.wait { list.rows.count == 3 }
+        m.controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let cell = try #require(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        // 勢いが変わるだけの時間がたっても、同じ内容なら作り直さない
+        m.now += 100_000
+        _ = await m.model.autoRefreshList()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await m.transport.requests.count == 2)
+        #expect(list.table.view(atColumn: 0, row: 0, makeIfNecessary: false) === cell)
+    }
+
+    @Test func 更新で並び順が変わっても選択と見ている位置は動かない() async throws {
+        let m = Main(); defer { m.clean() }
+        let list = m.controller.threadList
+        list.loadViewIfNeeded()
+        m.preferences.threadSort = .count
+        func body(_ counts: (Int) -> Int) -> String {
+            (1...60).map { "\(1_700_000_000 + $0).dat<>題\($0) (\(counts($0)))\n" }.joined()
+        }
+        await m.transport.set(listURL(soft), body { 100 - $0 })
+        let id = ThreadID(board: "soft", key: "1700000030")!
+        await m.transport.set(datURL(id), dat(2))
+        await m.model.select(.board(soft))
+        await m.model.open(id, host: host)
+        try await m.wait { list.rows.count == 60 && list.table.selectedRow >= 0 }
+        m.controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let scroll = try #require(list.table.enclosingScrollView)
+        func row(_ number: Int) -> Int { list.rows.firstIndex { $0.title == "題\(number)" }! }
+        func gap(_ number: Int) -> CGFloat { list.table.rect(ofRow: row(number)).minY - scroll.contentView.bounds.minY }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: list.table.rect(ofRow: row(20)).minY + 5 - scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        // 画面と同じく、見えている行の高さを決めてから測る
+        m.controller.window?.displayIfNeeded()
+        let seen = gap(20), before = row(20)
+        // 下の方のスレが伸びて、見ている行より上へ来る
+        await m.transport.set(listURL(soft), body { $0 > 50 ? 500 + $0 : 100 - $0 })
+        m.now += 16
+        _ = await m.model.autoRefreshList()
+        try await m.wait { row(20) == before + 10 }
+        for _ in 0..<50 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(100))
+        m.controller.window?.contentView?.layoutSubtreeIfNeeded()
+        m.controller.window?.displayIfNeeded()
+        #expect(abs(gap(20) - seen) < 1)
+        #expect(list.table.selectedRow >= 0 && list.rows[list.table.selectedRow].id == id && m.model.thread?.id == id)
+    }
+
+    @Test func 一覧を取り直しても選択と絞り込みと見ている位置を保つ() async throws {
+        let m = Main(); defer { m.clean() }
+        let list = m.controller.threadList
+        list.loadViewIfNeeded()
+        m.preferences.threadSort = .number
+        await m.transport.set(listURL(soft), subjects(Array(1...60)))
+        let id = ThreadID(board: "soft", key: "1700000030")!
+        await m.transport.set(datURL(id), dat(2))
+        await m.model.select(.board(soft))
+        m.model.filter = "題"
+        await m.model.open(id, host: host)
+        try await m.wait { list.rows.count == 60 && list.table.selectedRow == 29 }
+        m.controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let scroll = try #require(list.table.enclosingScrollView)
+        func top() -> CGFloat { scroll.contentView.bounds.minY }
+        func gap(_ number: Int) -> CGFloat {
+            let row = list.rows.firstIndex { $0.title == "題\(number)" }!
+            return list.table.rect(ofRow: row).minY - top()
+        }
+        let start = top()
+
+        // 一番上を見ていれば、上に増えても一番上のまま
+        await m.transport.set(listURL(soft), subjects([61] + Array(1...60)))
+        m.now += 16
+        _ = await m.model.autoRefreshList()
+        try await m.wait { list.rows.count == 61 }
+        #expect(top() == start && list.table.selectedRow == 30)
+
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: list.table.rect(ofRow: 20).minY + 5 - scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        // 画面と同じく、見えている行の高さを決めてから測る
+        m.controller.window?.displayIfNeeded()
+        let seen = gap(20), requests = await m.transport.requests.count
+        await m.transport.set(listURL(soft), subjects([63, 62, 61] + Array(1...60)))
+        m.now += 16
+        _ = await m.model.autoRefreshList()
+        try await m.wait { list.rows.count == 63 }
+        for _ in 0..<50 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(100))
+        m.controller.window?.contentView?.layoutSubtreeIfNeeded()
+        m.controller.window?.displayIfNeeded()
+        #expect(abs(gap(20) - seen) < 1)
+        #expect(list.table.selectedRow == 32 && m.model.thread?.id == id && m.model.filter == "題")
+        // スレは取り直さない
+        #expect(await m.transport.requests.count == requests + 1)
+    }
+
+    @Test func 新着がなければ間隔を延ばしあれば設定の秒数に戻す() async throws {
         let t = Timed(); defer { t.clean() }
         try await t.open()
-        #expect(t.waits.last == 30)
-        for wait in [60.0, 120, 120] {
+        #expect(t.waits.last == 5)
+        for wait in [10.0, 20, 40, 60, 60] {
             try await t.fire()
             #expect(t.waits.last == wait)
         }
         await t.s.transport.set(datURL(viewA), dat(5))
         try await t.fire()
-        #expect(t.waits.last == 30 && t.s.model.thread?.posts.count == 5)
+        #expect(t.waits.last == 5 && t.s.model.thread?.posts.count == 5)
+    }
+
+    @Test func 間隔の設定を変えるとすぐ予定を作り直し手動もその間隔で取れる() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        t.s.preferences.refreshInterval = 2
+        try await t.s.wait { t.waits.last == 2 }
+        var before = await t.requests
+        t.s.now += 1
+        await t.s.model.refresh()
+        #expect(await t.requests == before && t.s.model.notice == "あと 1 秒で更新できます")
+        t.s.now += 1
+        await t.s.model.refresh()
+        #expect(await t.requests == before + 1 && t.s.model.notice == nil)
+
+        t.s.preferences.refreshInterval = 1
+        try await t.s.wait { t.waits.last == 1 }
+        await t.settle()
+        await t.s.transport.hold(datURL(viewA))
+        before = await t.requests
+        t.s.now += 1
+        t.resumeAll()
+        await t.s.transport.waitFor(datURL(viewA))
+        // 前の取得が終わるまで、予定が起きても次を始めない
+        for _ in 0..<3 {
+            t.s.now += 1
+            t.auto.schedule()
+            await t.settle()
+            t.resumeAll()
+            await t.settle()
+        }
+        #expect(await t.requests == before + 1)
+        await t.s.transport.release(datURL(viewA))
+    }
+
+    @Test func 失敗の後は設定が1秒でも30秒より短く繰り返さない() async throws {
+        let t = Timed(); defer { t.clean() }
+        t.s.preferences.refreshInterval = 1
+        try await t.open()
+        await t.s.transport.remove(datURL(viewA))
+        t.s.now += 1
+        #expect(await t.s.model.checkReplies(viewA, host: host) == false)
+        let before = await t.requests
+        // 返信の確認の失敗は数えないが、自動の取得は 30 秒あける
+        t.s.now += 29
+        _ = await t.s.model.autoRefresh()
+        #expect(await t.requests == before)
+        t.s.now += 1
+        _ = await t.s.model.autoRefresh()
+        #expect(await t.requests == before + 1)
+        try await t.s.wait { t.waits.last == 60 }
     }
 
     @Test func 手動で更新したらそこから数え直す() async throws {
         let t = Timed(); defer { t.clean() }
         try await t.open()
         try await t.fire()
-        #expect(t.waits.last == 60)
+        #expect(t.waits.last == 10)
         t.s.now += 20
         await t.s.model.refresh()
         await t.settle()
-        #expect(t.waits.last == 30)
+        #expect(t.waits.last == 5)
     }
 
     @Test func 続けて3回失敗したら止めて1回だけ知らせ手動の成功で再開する() async throws {
@@ -125,7 +411,7 @@ import Testing
         t.s.now += 300
         await t.s.model.retry()
         #expect(!t.isIdle && t.s.model.notice == nil)
-        try await t.s.wait { t.waits.last == 30 }
+        try await t.s.wait { t.waits.last == 5 }
     }
 
     @Test func 自動の更新が成功したら前の失敗の知らせを消す() async throws {
@@ -161,10 +447,10 @@ import Testing
         t.visible = false
         t.auto.schedule()
         #expect(t.isIdle)
-        t.s.now += 10
+        t.s.now += 2
         t.visible = true
         t.auto.schedule()
-        try await t.s.wait { t.waits.last == 20 }
+        try await t.s.wait { t.waits.last == 3 }
 
         t.auto.screensAsleep = true
         #expect(t.isIdle)
@@ -184,7 +470,7 @@ import Testing
         t.resumeAll()
         await t.settle()
         // 待ち0で回り続けず、間隔をあけた予定が1つだけできる
-        #expect(!t.isIdle && t.waits.count == count + 1 && t.waits.last == 30)
+        #expect(!t.isIdle && t.waits.count == count + 1 && t.waits.last == 5)
         await t.s.transport.remove(datURL(viewA))
         await t.s.transport.release(datURL(viewA))
         #expect(await check.value == false)
@@ -198,7 +484,7 @@ import Testing
         t.s.now -= 3600
         t.auto.schedule()
         try await t.s.wait { t.waits.count > count }
-        #expect(t.waits.last == 30)
+        #expect(t.waits.last == 5)
     }
 
     @Test func スレを切り替えたら前のスレの予定は残らない() async throws {
@@ -207,7 +493,7 @@ import Testing
         try await t.fire()
         t.s.now += 1
         try await t.open(2, viewB)
-        #expect(t.waits.last == 30)
+        #expect(t.waits.last == 5)
         let before = await t.requests
         t.s.now += 200
         // 取り消した前の予定を起こしても、何も取らない
@@ -225,10 +511,10 @@ import Testing
         }
         try await t.open(2, viewB)
         await t.s.model.open(viewA, host: host)
-        try await t.s.wait { t.s.model.thread?.id == viewA && t.waits.last == 30 }
+        try await t.s.wait { t.s.model.thread?.id == viewA && t.waits.last == 5 }
         await t.settle()
         let count = t.waits.count, before = await t.requests
-        t.s.now += 30
+        t.s.now += 5
         t.resumeAll()
         try await t.s.wait { t.waits.count > count }
         #expect(await t.requests == before && !t.isIdle)
@@ -251,7 +537,7 @@ import Testing
         await t.s.model.open(viewA, host: host)
         #expect(t.isIdle && t.waits.isEmpty)
         t.s.preferences.autoRefresh = true
-        try await t.s.wait { t.waits.last == 30 }
+        try await t.s.wait { t.waits.last == 5 }
         t.s.preferences.autoRefresh = false
         try await t.s.wait { t.isIdle }
     }

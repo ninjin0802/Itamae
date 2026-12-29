@@ -8,10 +8,11 @@ import Observation
     enum MediaDisplay: String, CaseIterable { case all, known, none }
     private enum Key: String, CaseIterable {
         case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, threadAscending, showsTree
-        case autoRefresh, mediaDisplay, hidesNG, notifiesReplies
+        case autoRefresh, refreshInterval, mediaDisplay, hidesNG, notifiesReplies
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
+    static let refreshIntervals: ClosedRange<Double> = 1...10
 
     var appearance: Appearance { didSet { save(appearance.rawValue, .appearance) } }
     /// nil はシステムフォント
@@ -31,6 +32,13 @@ import Observation
 
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
     var autoRefresh: Bool { didSet { save(autoRefresh, .autoRefresh) } }
+    /// 開いているスレの自動更新の秒数
+    var refreshInterval: Double {
+        didSet {
+            if refreshInterval != Self.seconds(refreshInterval) { refreshInterval = Self.seconds(refreshInterval) }
+            save(Self.seconds(refreshInterval), .refreshInterval)
+        }
+    }
     var mediaDisplay: MediaDisplay { didSet { save(mediaDisplay.rawValue, .mediaDisplay) } }
     var notifiesReplies: Bool { didSet { save(notifiesReplies, .notifiesReplies) } }
 
@@ -51,7 +59,8 @@ import Observation
         threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
         threadAscending = defaults.bool(forKey: Key.threadAscending.rawValue)
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
-        autoRefresh = defaults.bool(forKey: Key.autoRefresh.rawValue)
+        autoRefresh = defaults.object(forKey: Key.autoRefresh.rawValue) as? Bool ?? true
+        refreshInterval = Self.seconds(defaults.object(forKey: Key.refreshInterval.rawValue) as? Double ?? 5)
         mediaDisplay = string(.mediaDisplay).flatMap(MediaDisplay.init) ?? .known
         hidesNG = defaults.bool(forKey: Key.hidesNG.rawValue)
         notifiesReplies = defaults.object(forKey: Key.notifiesReplies.rawValue) as? Bool ?? true
@@ -70,6 +79,7 @@ import Observation
         threadAscending = initial.threadAscending
         showsTree = initial.showsTree
         autoRefresh = initial.autoRefresh
+        refreshInterval = initial.refreshInterval
         mediaDisplay = initial.mediaDisplay
         hidesNG = initial.hidesNG
         notifiesReplies = initial.notifiesReplies
@@ -77,6 +87,10 @@ import Observation
 
     private static func clamped(_ size: Double) -> Double {
         min(max(size, fontSizes.lowerBound), fontSizes.upperBound)
+    }
+
+    private static func seconds(_ value: Double) -> Double {
+        min(max(value.rounded(), refreshIntervals.lowerBound), refreshIntervals.upperBound)
     }
 
     private func save(_ value: Any?, _ key: Key) {

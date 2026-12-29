@@ -116,6 +116,8 @@ enum PostingState: Equatable {
     private var state = AppState()
     private var listed: [ThreadSummary] = []
     private var loading: Set<Request> = []
+    /// 自動で取っている一覧。画面を描き直さないように、観測させず `loading` にも入れない
+    @ObservationIgnored private var quiet: Set<Request> = []
     /// 走っている取得の終わりを待つもの
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<Void, Never>]] = [:]
     /// 書き込みかスレ立てに成功した
@@ -128,6 +130,8 @@ enum PostingState: Equatable {
     @ObservationIgnored private var reasons: [Request: String] = [:]
     /// 開いているスレを取りに行った結果
     @ObservationIgnored var didFetch: (_ added: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
+    /// 選んでいる板の一覧を取りに行った結果
+    @ObservationIgnored var didFetchList: (_ changed: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
 
     @ObservationIgnored private(set) var saveTask: Task<Void, Never>?
     @ObservationIgnored var saveDelay = Duration.seconds(1)
@@ -428,11 +432,24 @@ enum PostingState: Equatable {
         return await loadThread(thread.id, host: thread.host, openedAt: now(), manual: false, auto: true) ?? 0
     }
 
-    func autoRefreshStopped(_ error: any Error) {
-        guard let id = thread?.id else { return }
+    /// 選んでいる板の一覧を取り直す。間隔が足りなくて取らなければ、残りの秒数を返す
+    func autoRefreshList() async -> TimeInterval {
+        guard case .board(let board) = selection else { return 0 }
+        return await loadList(board, manual: false, auto: true)
+    }
+
+    func autoRefreshStopped(_ error: any Error, list: Bool = false) {
+        let request: Request
+        if list, case .board(let board) = selection {
+            request = .list(board.directory)
+        } else if !list, let id = thread?.id {
+            request = .thread(id)
+        } else {
+            return
+        }
         let message = "自動更新を止めました。" + Self.message("読み込めませんでした", error)
         notice = message
-        failure = (message, .thread(id))
+        failure = (message, request)
     }
 
     func toggleFavorite(_ board: Board) {
@@ -687,6 +704,10 @@ enum PostingState: Equatable {
     /// 一覧を1回だけ更新して、立てたスレを探す。1つに決まらなければ nil
     private func findCreated(_ creation: Creation) async -> ThreadID? {
         let board = creation.board
+        // 送る前から走っている自動更新には立てたスレが入らないことがあるので、終わるのを待つ
+        while loading.contains(.list(board.directory)) || quiet.contains(.list(board.directory)) {
+            await withCheckedContinuation { waiting[.list(board.directory), default: []].append($0) }
+        }
         let wait = await gate.waitTime(for: .list(board.directory), now: now())
         if wait > 0 { await sleep(.seconds(wait + 0.1)) }
         await loadList(board, manual: false)
@@ -738,7 +759,7 @@ enum PostingState: Equatable {
         while loading.contains(.thread(id)) {
             await withCheckedContinuation { waiting[.thread(id), default: []].append($0) }
         }
-        let wait = await gate.waitTime(for: .thread(id), now: now())
+        let wait = await gate.waitTime(for: .thread(id), now: now(), success: preferences.refreshInterval)
         // 時計の端数で待ち時間が残ると、更新されないまま終わる
         if wait > 0 { await sleep(.seconds(wait + 0.1)) }
         guard let thread, thread.id == id else { return }
@@ -816,20 +837,31 @@ enum PostingState: Equatable {
         categories.lazy.flatMap(\.boards).first { $0.directory == directory }
     }
 
-    private func loadList(_ board: Board, manual: Bool) async {
+    @discardableResult
+    private func loadList(_ board: Board, manual: Bool, auto: Bool = false) async -> TimeInterval {
         let request = Request.list(board.directory)
         // 読み込み中にサーバー名が変わっても同じ板とみなす
         var isSelected: Bool {
             if case .board(let current) = selection { current.directory == board.directory } else { false }
         }
-        guard loading.insert(request).inserted else { return }
-        defer { loading.remove(request) }
-        let wait = await gate.waitTime(for: request, now: now())
+        // 自動の取得中に頼まれたら、その結果を頼まれた分として知らせる
+        if !auto, quiet.remove(request) != nil {
+            loading.insert(request)
+            return 0
+        }
+        guard !loading.contains(request), !quiet.contains(request) else { return 0 }
+        if auto { quiet.insert(request) } else { loading.insert(request) }
+        defer {
+            loading.remove(request)
+            quiet.remove(request)
+            waiting.removeValue(forKey: request)?.forEach { $0.resume() }
+        }
+        let wait = await gate.waitTime(for: request, now: now(), floor: auto ? 30 : 0)
         guard wait == 0 else {
-            if isSelected {
+            if isSelected, !auto {
                 if manual { notice = Self.waitMessage(wait) } else if listed.isEmpty { explainEmpty(wait, request) }
             }
-            return
+            return wait
         }
         do {
             let data = try await client.subjects(of: board)
@@ -839,12 +871,26 @@ enum PostingState: Equatable {
             reasons[request] = nil
             saveCache(data, "\(board.directory)/subject.txt")
             boardLists[board.directory] = (now(), Set(threads.map(\.id.key)))
-            if isSelected { listed = threads }
+            if isSelected {
+                let isAuto = quiet.contains(request)
+                // 勢いは時刻で変わるので数えない。並びだけの違いも変化にしない
+                let changed = Set(threads) != Set(listed)
+                // 差分がなければ、画面を描き直させない
+                if !isAuto || threads != listed { listed = threads }
+                if isAuto, failure?.request == request, notice == failure?.message { notice = nil }
+                didFetchList(changed, nil, isAuto)
+            }
         } catch {
             await gate.recordFailure(request, now: now())
             reasons[request] = Self.message("読み込めませんでした", error)
-            if isSelected { fail(request, error) }
+            if isSelected {
+                // 自動の失敗は、止めるときにだけ知らせる
+                let isAuto = quiet.contains(request)
+                if !isAuto { fail(request, error) }
+                didFetchList(false, error, isAuto)
+            }
         }
+        return 0
     }
 
     @discardableResult
@@ -857,7 +903,8 @@ enum PostingState: Equatable {
             loading.remove(request)
             waiting.removeValue(forKey: request)?.forEach { $0.resume() }
         }
-        let wait = await gate.waitTime(for: request, now: now())
+        let wait = await gate.waitTime(for: request, now: now(), success: preferences.refreshInterval,
+                                       floor: auto ? 30 : 0)
         guard wait == 0 else {
             if isOpen, !auto { explainWait(wait, id, manual: manual) }
             return wait

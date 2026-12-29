@@ -105,6 +105,7 @@ private actor Server: HTTPTransport {
 @MainActor struct PostingTests {
     @Test func 成功したら本文だけを消し間隔を待ってから1回だけ更新する() async throws {
         let f = Fixture(); defer { f.clean() }
+        f.preferences.refreshInterval = 10
         await f.open()
         f.write("本文")
         f.now += 3
@@ -1046,6 +1047,22 @@ extension Server {
         #expect(f.model.thread == nil && f.model.notice == notFound)
         #expect(f.model.threadDraft(for: board) == left)
         #expect(await f.server.listCount == 2)
+    }
+
+    @Test func 一覧の自動更新が走っていたら終わるのを待って探す() async {
+        let f = await creationFixture(place: nil); defer { f.clean() }
+        await f.server.hold(subjectURL)
+        let auto = Task { await f.model.autoRefreshList() }
+        await f.server.waitFor(subjectURL)
+        let task = Task { await f.model.createThread(on: board) }
+        for _ in 0..<500 where await f.server.posts.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        await f.server.set(subjectURL, subjects([("1800000005", "新しい題")]))
+        f.now += 11
+        await f.server.release(subjectURL)
+        _ = await auto.value
+        await task.value
+        #expect(f.model.thread?.id == made)
     }
 
     @Test func 一覧の更新は10秒の間隔を守る() async {
