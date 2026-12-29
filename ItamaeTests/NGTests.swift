@@ -185,6 +185,39 @@ private func ngDat(_ count: Int, _ body: (Int) -> String = { "本文\($0)" }) ->
         #expect(abs(s.gap(number) - top) < 1)
     }
 
+    /// `number` の `offset` だけ先を見た状態で別のタブへ移り、NG を足して戻る
+    private func returned(_ s: Screen, _ number: Int, offset: CGFloat, ng: NGEntry, count: Int) async throws {
+        s.scroll(to: try #require(s.controller.top(of: number)) + offset)
+        await s.transport.set(datURL(viewB), dat(2))
+        await s.model.open(viewB, host: host, newTab: true)
+        try await s.wait { s.controller.ranges.count == 2 }
+        s.model.addNG(ng)
+        try await s.wait { s.model.ngEntries.contains(ng) }
+        await s.model.selectTab(0)
+        try await s.wait { s.controller.ranges.count == count }
+    }
+
+    @Test func タブへ戻ると隠れたレスの次に残るレスを出す() async throws {
+        let s = try await shown(60); defer { s.clean() }
+        s.preferences.hidesNG = true
+        try await returned(s, 31, offset: 5, ng: NGEntry(.id, "id31"), count: 59)
+        try await s.wait { (0..<20).contains(s.gap(32)) }
+    }
+
+    @Test func タブへ戻って後ろが全部隠れていれば前の最後のレスを出す() async throws {
+        let s = try await shown(60) { $0 >= 40 ? "隠す" : "本文\($0)" }; defer { s.clean() }
+        s.preferences.hidesNG = true
+        try await returned(s, 45, offset: 5, ng: NGEntry(.word, "隠す"), count: 39)
+        try await s.wait { s.controller.cardRect(39)?.intersects(s.controller.scroll.contentView.bounds) == true }
+    }
+
+    @Test func タブへ戻って畳まれた長いレスは頭に合わせる() async throws {
+        let long = String(repeating: "長い<br>", count: 40)
+        let s = try await shown(60) { $0 == 31 ? long : "本文\($0)" }; defer { s.clean() }
+        try await returned(s, 31, offset: 300, ng: NGEntry(.id, "id31"), count: 60)
+        try await s.wait { (0..<20).contains(s.gap(31)) }
+    }
+
     @Test func 完全に隠した末尾のレスは直前まで読めば既読になる() async throws {
         let s = Screen(); defer { s.clean() }
         s.preferences.hidesNG = true
@@ -274,5 +307,22 @@ private func ngDat(_ count: Int, _ body: (Int) -> String = { "本文\($0)" }) ->
         let other = AppModel(directory: s.folder, transport: s.transport, preferences: s.preferences, version: "0.1.0",
                              now: { Date() })
         #expect(other.ngEntries == [NGEntry(.id, "abc")])
+    }
+}
+
+@MainActor struct ComposeSwitchTests {
+    @Test func 変換中にスレが切り替わっても打った文字は元のスレの下書きに残る() async throws {
+        let s = Screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewA), dat(3))
+        await s.transport.set(datURL(viewB), dat(2))
+        try await s.open(viewA, count: 3)
+        s.controller.openCompose()
+        let composer = s.controller.composer
+        composer.body.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0),
+                                    replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await s.open(viewB, count: 2)
+        try await s.wait { composer.body.string.isEmpty }
+        #expect(s.model.draft(for: viewA).message == "あ" && !composer.body.hasMarkedText())
+        #expect(s.model.draft(for: viewB).message == "")
     }
 }

@@ -282,6 +282,13 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
     private func load() {
         let isSameThread = shownID == model.thread?.id
         if !isSameThread {
+            // 変換中の文字はまだ下書きにないので、入れ替える前に確定して元のスレに残す
+            for case let editor as NSTextView in [body, nameField.currentEditor(), mailField.currentEditor()]
+            where editor.hasMarkedText() {
+                editor.unmarkText()
+                editor.inputContext?.discardMarkedText()
+                save()
+            }
             shownID = model.thread?.id
             body.undoManager?.removeAllActions()
         }

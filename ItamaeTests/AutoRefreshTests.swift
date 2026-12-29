@@ -531,6 +531,20 @@ import Testing
         try await arrive(s, 45)
     }
 
+    @Test func 選択で反映を待っている返信へも通知から移る() async throws {
+        let (s, _) = try await screen(tree: true); defer { s.clean() }
+        let text = s.controller.text
+        text.setSelectedRange(NSRange(location: 0, length: 3))
+        await s.transport.set(datURL(viewA), dat(40))
+        s.now += 31
+        _ = await s.model.autoRefresh()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(s.controller.ranges.count == 30)
+        s.controller.jump(to: 40, in: viewA)
+        try await s.wait { s.controller.selectedPost == 40 }
+        #expect(s.controller.ranges.count == 40 && text.selectedRange().length == 0)
+    }
+
     @Test func 組み直しを何十回続けても読んでいた位置がずれない() async throws {
         let (s, _) = try await screen(tree: true); defer { s.clean() }
         s.scroll(to: s.controller.top(of: 20)! - 5)
