@@ -355,6 +355,19 @@ private actor Server: HTTPTransport {
         #expect(c.composer.body.string == "下書き")
     }
 
+    @Test func 確認中は返信できない() async throws {
+        let c = Column(); defer { c.clean() }
+        try await c.open()
+        await c.f.server.set(postURL, confirmPage(a))
+        c.type("本文")
+        await c.f.model.submitDraft()
+        #expect(!c.posts.canReply)
+        c.posts.reply(to: 1)
+        #expect(c.composer.body.string == "本文")
+        c.f.model.cancelPost()
+        #expect(c.posts.canReply)
+    }
+
     /// 長いスレを開き、書き込み欄は閉じたままにする
     private func openLong(_ c: Column, count: Int = 60) async throws {
         await c.f.open()

@@ -197,6 +197,31 @@ extension ToolbarTests {
         #expect(editor.string == "j " && m.posts.selectedPost == nil && m.y == 0, "\(editor.string)")
     }
 
+    @Test func Rは画面にある選んだレスに返信し入力欄では文字になる() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.open(60)
+        m.focusPosts()
+        let title = "選んだレスに返信（R）"
+        func r() throws { try m.press("r", code: 15) }
+        try r()
+        #expect(try !m.posts.isComposeOpen && !m.isEnabled(title))
+        m.posts.select(post: 2)
+        #expect(try m.isEnabled(title))
+        m.scroll(to: m.bottom)
+        try r()
+        #expect(try !m.posts.isComposeOpen && !m.isEnabled(title))
+        m.scroll(to: 0)
+        try r()
+        let body = m.posts.composer.body
+        #expect(m.window.firstResponder === body && body.string == ">>2\n", "\(body.string)")
+        try r()
+        #expect(body.string == ">>2\nr")
+        m.posts.closeCompose()
+        #expect(m.window.makeFirstResponder(m.controller.threadList.table))
+        try m.choose(title)
+        #expect(body.string == ">>2\nr\n>>2\n", "\(body.string)")
+    }
+
     @Test func 板一覧のスペースは分類の開閉のまま() async throws {
         let m = Main(); defer { m.clean() }
         try await m.open(60)

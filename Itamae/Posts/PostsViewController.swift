@@ -35,13 +35,6 @@ final class PostTextView: NSTextView {
         if visibleRect.minY < before - 1 { userScrolledUp() }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        // 標準のメニューは使い回されるかもしれないので、写してから足す
-        let menu = super.menu(for: event)?.copy() as? NSMenu ?? NSMenu()
-        extendMenu(menu, convert(event.locationInWindow, from: nil))
-        return menu
-    }
-
     // 標準の末尾への移動は見積もりの位置へ飛ぶので、実際の位置へ直す
     override func moveToEndOfDocument(_ sender: Any?) {
         super.moveToEndOfDocument(sender)
@@ -67,19 +60,62 @@ final class PostTextView: NSTextView {
         drawCards(rect)
     }
 
+    /// 右クリックで標準の動きが選び直す前の、利用者が選んでいた範囲
+    private(set) var selectionBeforeMenu: [NSRange] = []
+    private var selectionInMenu: [NSRange] = []
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        selectionBeforeMenu = selectedRanges.map(\.rangeValue)
+        // 標準のメニューは使い回されるかもしれないので、写してから足す
+        let menu = super.menu(for: event)?.copy() as? NSMenu ?? NSMenu()
+        selectionInMenu = selectedRanges.map(\.rangeValue)
+        extendMenu(menu, convert(event.locationInWindow, from: nil))
+        return menu
+    }
+
+    // 標準の動きが選んだ単語が残ると、次の引用がその単語だけになる
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        let before = selectionBeforeMenu, picked = selectionInMenu
+        guard before != picked, let end = before.map({ NSMaxRange($0) }).max() else { return }
+        let shown = (string as NSString).substring(to: min(end, (string as NSString).length))
+        // 項目の動作はこの通知より後に届くことがあるので、メニューの操作がすべて終わってから戻す
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                // 項目が選択を変えたか、本文が作り直されていれば触らない
+                guard let self, self.selectedRanges.map(\.rangeValue) == picked, self.string.hasPrefix(shown),
+                      end <= (self.string as NSString).length else { return }
+                self.selectedRanges = before.map { NSValue(range: $0) }
+            }
+        }
+    }
+
+    /// `range` の文字。画像と動画の枠は除く
+    func characters(in range: NSRange) -> String {
+        guard let storage = textStorage else { return "" }
+        var found = ""
+        storage.enumerateAttribute(.postMedia, in: range) { media, part, _ in
+            if media == nil { found += (storage.string as NSString).substring(with: part) }
+        }
+        return found
+    }
+
     // 画像と動画の枠は、コピーした文字に入れない
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         // ⌘C は古い名前の型で呼ぶ
-        guard type == .string || type.rawValue == "NSStringPboardType", let storage = textStorage
+        guard type == .string || type.rawValue == "NSStringPboardType"
         else { return super.writeSelection(to: pboard, type: type) }
-        let selections = selectedRanges.map { value in
-            var copied = ""
-            storage.enumerateAttribute(.postMedia, in: value.rangeValue) { media, range, _ in
-                if media == nil { copied += (storage.string as NSString).substring(with: range) }
-            }
-            return copied
-        }
+        let selections = selectedRanges.map { characters(in: $0.rangeValue) }
         return pboard.setString(selections.joined(separator: "\n"), forType: type)
+    }
+}
+
+/// 見出しに重なっても読めるように、地の色を敷く
+private final class ReplyButton: NSButton {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.postCard.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        super.draw(dirtyRect)
     }
 }
 
@@ -125,7 +161,7 @@ private final class DividerFragment: NSTextLayoutFragment {
 }
 
 /// レスの列
-final class PostsViewController: NSViewController, NSTextViewDelegate,
+final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuItemValidation,
     @preconcurrency NSTextLayoutManagerDelegate,
     @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
     private struct State: Sendable {
@@ -227,7 +263,11 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private(set) var divider: Int?
     /// 開いてから利用者がまだ動かしていなければ、その位置
     private var openedAt: CGFloat?
-    private(set) var selectedPost: Int?
+    private(set) var selectedPost: Int? { didSet { placeReplyButton() } }
+    /// カードごとには作らず、1つを動かす
+    let replyButton: NSButton = ReplyButton()
+    /// マウスを重ねているレス
+    private var pointedPost: Int? { didSet { placeReplyButton() } }
     /// マウスで出したポップアップのアンカー。キーで出したものは nil
     private var hovered: NSRange?
     private var escMonitor: Any?
@@ -292,6 +332,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         composer.view.isHidden = true
         composer.onClose = { [weak self] in self?.closeCompose() }
         composer.onResize = { [weak self] in self?.coverChanged() }
+        composer.onReplyabilityChange = { [weak self] in self?.placeReplyButton() }
         view.addSubview(composer.view)
         NSLayoutConstraint.activate([
             composer.view.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.composerMargin),
@@ -367,6 +408,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.addTrackingArea(NSTrackingArea(rect: .zero,
                                             options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                             owner: self))
+        replyButton.title = "返信"
+        replyButton.bezelStyle = .push
+        replyButton.controlSize = .small
+        replyButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        replyButton.target = self
+        replyButton.action = #selector(replyClicked)
+        replyButton.isHidden = true
+        text.addSubview(replyButton)
         scroll.documentView = text
         scroll.hasVerticalScroller = true
         clip.postsBoundsChangedNotifications = true
@@ -448,6 +497,80 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         view.window?.makeFirstResponder(text)
     }
 
+    // MARK: - 返信
+
+    var canReply: Bool { shownID != nil && shownID == model.thread?.id && composer.canReply }
+
+    /// 選んでいて、画面に見えているレス
+    var replyTarget: Int? { selectedPost.flatMap { cardRect($0)?.intersects(readable) == true ? $0 : nil } }
+
+    /// ボタン、右クリック、キーの入口
+    func reply(to number: Int, quoting quote: String = "") {
+        guard canReply, ranges[number] != nil else { return }
+        openCompose()
+        composer.reply(to: number, quoting: quote)
+    }
+
+    /// 引用する文字。`selection` がレスの本文にかかっていればその部分、なければ本文の全部
+    private func quotation(of number: Int, selection: [NSRange]) -> String {
+        guard let range = ranges[number] else { return "" }
+        // 範囲の1行目は見出し
+        let head = (text.string as NSString).range(of: "\n", range: range)
+        let body = NSRange(location: NSMaxRange(head), length: NSMaxRange(range) - NSMaxRange(head))
+        func characters(_ range: NSRange) -> String {
+            text.characters(in: range).replacingOccurrences(of: "\u{FFFC}", with: "")
+        }
+        let selected = selection.map { NSIntersectionRange($0, body) }.filter { $0.length > 0 }.map(characters)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return selected.isEmpty ? characters(body) : selected.joined(separator: "\n")
+    }
+
+    @objc private func replyClicked() { reply(to: replyButton.tag) }
+
+    @objc private func replyFromMenu(_ sender: NSMenuItem) {
+        reply(to: sender.tag, quoting: sender.representedObject as? String ?? "")
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { canReply }
+
+    // リンクと画像の上は、標準のメニューのままにする
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        let point = view.convert(event.locationInWindow, from: nil)
+        let index = view.characterIndexForInsertion(at: point)
+        let isOnItem = [index, index - 1].contains { at in
+            guard at >= 0, at < text.textStorage!.length else { return false }
+            var range = NSRange()
+            let attributes = text.textStorage!.attributes(at: at, effectiveRange: &range)
+            guard attributes[.link] != nil || attributes[.attachment] != nil else { return false }
+            return rects(range).contains { $0.contains(point) }
+        }
+        guard !isOnItem, let number = cards.first(where: { $0.rect.contains(point) })?.number else { return menu }
+        // メニューを出している間に本文が変わっても、押した時点の内容を引用する
+        let quote = quotation(of: number, selection: text.selectionBeforeMenu)
+        for (index, (title, quoted)) in [("このレスに返信", ""), ("引用して返信", quote)].enumerated() {
+            let item = NSMenuItem(title: title, action: #selector(replyFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = number
+            item.representedObject = quoted
+            menu.insertItem(item, at: index)
+        }
+        menu.insertItem(.separator(), at: 2)
+        return menu
+    }
+
+    private func placeReplyButton() {
+        guard canReply, let number = pointedPost ?? selectedPost, let style,
+              let card = cards.first(where: { $0.number == number })?.rect
+        else { return replyButton.isHidden = true }
+        replyButton.tag = number
+        replyButton.setAccessibilityLabel(">>\(number) に返信")
+        let size = replyButton.fittingSize
+        let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: (style.fontSize * 0.87).rounded()))
+        replyButton.frame = NSRect(x: card.maxX - size.width - 8, y: card.minY + cardPadding.height + (line - size.height) / 2,
+                                   width: size.width, height: size.height)
+        replyButton.isHidden = false
+    }
+
     private func setCompose(open: Bool) {
         closePopover()
         composer.view.isHidden = !open
@@ -504,6 +627,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             seen = []
             firstNew = nil
             divider = nil
+            pointedPost = nil
             selectedPost = nil
             openedAt = nil
             replace(NSRange(location: 0, length: text.textStorage!.length), with: NSAttributedString())
@@ -899,6 +1023,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // TextKit は後から画面の外の高さを見積もり直して文字を動かすので、画面に置いた断片から取り直す
     private func placeCards() {
+        defer { placeReplyButton() }
         var found: [Card] = []
         placed = []
         if !posts.isEmpty, let viewport = layout.textViewportLayoutController.viewportRange {
@@ -989,6 +1114,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     @objc private func scrolled() {
         closePopover()
+        // マウスの下のレスは変わるので、次に動かすまで忘れる
+        pointedPost = nil
         scheduleRead()
         media.viewsChanged()
     }
@@ -1222,12 +1349,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     override func mouseExited(with event: NSEvent) {
+        pointedPost = nil
         if hovered != nil { closePopover() }
     }
 
     func hover(at point: NSPoint) {
         // 欄の後ろに隠れた `>>1` には反応しない
-        if covered > 0, point.y >= readable.maxY { return }
+        if covered > 0, point.y >= readable.maxY { return pointedPost = nil }
+        pointedPost = cards.first { $0.rect.contains(point) }?.number
         let index = text.characterIndexForInsertion(at: point)
         for at in [index, index - 1] where at >= 0 && at < text.textStorage!.length {
             var range = NSRange()

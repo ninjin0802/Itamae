@@ -127,6 +127,7 @@ import ItamaeCore
             item("次のレス（J）", #selector(MainWindowController.nextPost(_:)), ""),
             item("前のレス（K）", #selector(MainWindowController.previousPost(_:)), ""),
             item("最初の新着レス（N）", #selector(MainWindowController.jumpToNewPost(_:)), ""),
+            item("選んだレスに返信（R）", #selector(MainWindowController.replyToSelectedPost(_:)), ""),
             item("1画面進む（Space）", #selector(MainWindowController.pageForward(_:)), ""),
             item("1画面戻る（⇧Space）", #selector(MainWindowController.pageBackward(_:)), ""),
             .separator(),
