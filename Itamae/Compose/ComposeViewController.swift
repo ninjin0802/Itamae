@@ -29,6 +29,8 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
     var onClose: () -> Void = {}
     /// 欄の高さが変わったかもしれないときに呼ぶ
     var onResize: () -> Void = {}
+    /// 返信できるかが変わったかもしれないときに呼ぶ
+    var onReplyabilityChange: () -> Void = {}
     var present: (NSWindow, ConfirmSheet) -> Void = { $0.beginSheet($1) }
     var announce: (String) -> Void = { message in
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
@@ -71,6 +73,10 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         body.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(bodyEdited),
                                                name: NSTextStorage.didProcessEditingNotification, object: body.textStorage)
+        // 取り消しとやり直しは `textDidChange` が届かず、下書きが古いままだと本文が戻される
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(bodyUndone), name: name, object: nil)
+        }
         body.font = .systemFont(ofSize: 13)
         body.textContainerInset = NSSize(width: 0, height: 6)
         body.isRichText = false
@@ -223,6 +229,25 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         body.hasMarkedText() || (view.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 
+    var canReply: Bool {
+        guard let thread = model.thread, !thread.isGone, !isComposing else { return false }
+        return switch model.posting {
+        case .sending, .confirm: false
+        case .idle, .failed, .unknown: true
+        }
+    }
+
+    /// `>>番号` の行を、カーソル（文字を選んでいれば、その後ろ）に入れる
+    func reply(to number: Int) {
+        let at = NSMaxRange(body.selectedRange())
+        let isLineStart = at == 0 || (body.string as NSString).character(at: at - 1) == 10
+        // 打った文字や前の返信と、取り消しをまとめない
+        body.breakUndoCoalescing()
+        body.setSelectedRange(NSRange(location: at, length: 0))
+        body.insertText((isLineStart ? "" : "\n") + ">>\(number)\n", replacementRange: body.selectedRange())
+        body.breakUndoCoalescing()
+    }
+
     /// 送れない理由。送れるときは nil
     private var blockedReason: String? {
         if model.thread?.isGone == true { return Self.goneReason }
@@ -270,7 +295,16 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
     @objc private func bodyEdited() {
         placeholder.isHidden = body.textStorage?.length != 0
         // 変化の通知の中では配置を調べない
-        Task { fit() }
+        Task {
+            fit()
+            onReplyabilityChange()
+        }
+    }
+
+    @objc private func bodyUndone(_ notification: Notification) {
+        guard notification.object as? UndoManager === body.undoManager, !body.hasMarkedText() else { return }
+        save()
+        refresh()
     }
 
     func textDidChange(_ notification: Notification) {
@@ -348,6 +382,7 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         sendButton.bezelColor = sendButton.isEnabled ? .controlAccentColor : nil
         fit()
         sendButton.setAccessibilityHelp(blockedReason)
+        onReplyabilityChange()
     }
 
     // MARK: - 確認画面

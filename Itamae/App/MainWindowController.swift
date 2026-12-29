@@ -254,6 +254,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             case "j": nextPost(nil)
             case "k": previousPost(nil)
             case "n": jumpToNewPost(nil)
+            case "r": replyToSelectedPost(nil)
             default: return false
             }
         }
@@ -285,6 +286,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     }
 
     @objc func jumpToNewPost(_ sender: Any?) { posts.jumpToFirstUnread() }
+
+    @objc func replyToSelectedPost(_ sender: Any?) {
+        if let number = posts.replyTarget { posts.reply(to: number) }
+    }
 
     @objc func pageForward(_ sender: Any?) { posts.page(1) }
 
@@ -387,6 +392,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
              #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)):
             return canNavigate && posts.canFollow
         case #selector(jumpToNewPost(_:)): return canNavigate && posts.hasNewPosts
+        case #selector(replyToSelectedPost(_:)): return canNavigate && posts.canReply && posts.replyTarget != nil
         case #selector(previousThread(_:)): return canNavigate && model.canGo(-1)
         case #selector(nextThread(_:)): return canNavigate && model.canGo(1)
         case #selector(refresh(_:)): return window?.attachedSheet == nil
