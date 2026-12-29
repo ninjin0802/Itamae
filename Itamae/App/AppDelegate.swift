@@ -173,8 +173,6 @@ import UserNotifications
             .separator(),
             item("設定…", #selector(openSettings(_:)), ","),
             .separator(),
-            item("いたまえを削除…", #selector(uninstall(_:)), ""),
-            .separator(),
             item("いたまえを隠す", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
             item("いたまえを終了", #selector(NSApplication.terminate(_:)), "q"),

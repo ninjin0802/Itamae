@@ -168,8 +168,10 @@ private actor HeldTransport: HTTPTransport {
         #expect(!Uninstaller.isContainer(URL(filePath: "/Users/a/Library/Containers/other/Data"), of: id))
     }
 
-    @Test func メニューはアプリのメニューにあってキーがない() throws {
-        let item = try #require(NSApp.mainMenu?.items.first?.submenu?.item(withTitle: "いたまえを削除…"))
-        #expect(item.keyEquivalent.isEmpty && item.action != nil)
+    @Test func メニューバーには置かない() throws {
+        let items = try #require(NSApp.mainMenu).items.flatMap { $0.submenu?.items ?? [] }
+        #expect(!items.isEmpty && !items.contains { $0.title.contains("削除") })
+        let app = try #require(NSApp.mainMenu?.items.first?.submenu).items
+        #expect(!zip(app, app.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
     }
 }
