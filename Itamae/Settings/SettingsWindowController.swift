@@ -66,6 +66,8 @@ final class SettingsWindowController: NSWindowController {
     let deleteLogs = NSButton(title: "ログを削除…", target: nil, action: nil)
     let deleteCookies = NSButton(title: "書き込み用の Cookie を削除", target: nil, action: nil)
     let reset = NSButton(title: "初期設定に戻す", target: nil, action: nil)
+    // target がないので、AppDelegate に届く
+    let uninstall = NSButton(title: "いたまえを削除…", target: nil, action: #selector(AppDelegate.uninstall(_:)))
     let status = NSTextField(wrappingLabelWithString: "")
     var confirm: (NSAlert) async -> Bool = { _ in false }
     let ng: NGSettings
@@ -88,10 +90,18 @@ final class SettingsWindowController: NSWindowController {
         addTab("通知", "bell", [("通知", notifies)])
         status.textColor = .secondaryLabelColor
         status.preferredMaxLayoutWidth = 260
-        addTab("データ", "internaldrive", [
+        let data = addTab("データ", "internaldrive", [
             ("ログの合計サイズ", NSStackView(views: [logSize, deleteLogs])), ("Cookie", deleteCookies),
             ("設定", reset), ("", status),
-        ])
+        ], height: 260)
+        // ほかの操作と間違えないように、線で区切って一番下に置く
+        let line = NSBox()
+        line.boxType = .separator
+        let divider = data.addRow(with: [line])
+        divider.mergeCells(in: NSRange(location: 0, length: 2))
+        divider.rowAlignment = .none
+        divider.cell(at: 0).xPlacement = .fill
+        data.addRow(with: [NSGridCell.emptyContentView, uninstall])
         addTab("NG", "nosign", [
             ("隠し方", ng.hiding), ("一覧", ng.scroll), ("登録", ng.addRow), ("", ng.remove),
         ], height: 300)
@@ -179,7 +189,8 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
-    private func addTab(_ title: String, _ symbol: String, _ fields: [(String, NSView)], height: CGFloat = 230) {
+    @discardableResult
+    private func addTab(_ title: String, _ symbol: String, _ fields: [(String, NSView)], height: CGFloat = 230) -> NSGridView {
         let grid = NSGridView(views: fields.map { field in
             let label = NSTextField(labelWithString: field.0.isEmpty ? "" : "\(field.0):")
             if !field.0.isEmpty { field.1.setAccessibilityLabel(field.0) }
@@ -202,6 +213,7 @@ final class SettingsWindowController: NSWindowController {
         item.label = title
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         tabs.addTabViewItem(item)
+        return grid
     }
 
     private func show(_ state: State) {

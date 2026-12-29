@@ -164,6 +164,26 @@ import Testing
         #expect(cookies.cookies?.isEmpty == true)
     }
 
+    // ボタンは押さない。テストの本体では何もしないが、本物の保存場所を消す処理につながる
+    @Test func データのタブの一番下に削除のボタンがある() throws {
+        let s = Screen(); defer { s.clean() }
+        let c = settings(s)
+        let pane = try #require(c.tabs.tabViewItems.first { $0.label == "データ" }?.viewController?.view)
+        let grid = try #require(pane.subviews.first as? NSGridView)
+        #expect(grid.cell(for: c.uninstall)?.row.map { grid.index(of: $0) } == grid.numberOfRows - 1)
+        #expect((grid.cell(atColumnIndex: 0, rowIndex: grid.numberOfRows - 2).contentView as? NSBox)?.boxType == .separator)
+        #expect(c.uninstall.title == "いたまえを削除…" && c.uninstall.keyEquivalent.isEmpty)
+        #expect(c.uninstall.action == #selector(AppDelegate.uninstall(_:)))
+        #expect(NSApp.target(forAction: try #require(c.uninstall.action), to: c.uninstall.target, from: c.uninstall)
+            is AppDelegate)
+        // 長い知らせが出ても、タブの高さに収まる
+        c.status.stringValue = "ログを削除できませんでした（ファイルを削除するためのアクセス権がないため、操作を完了できませんでした。）"
+        pane.layoutSubtreeIfNeeded()
+        let button = c.uninstall.convert(c.uninstall.bounds, to: pane)
+        #expect(pane.bounds.contains(button) && pane.bounds.contains(grid.frame))
+        #expect(button.width >= c.uninstall.intrinsicContentSize.width)
+    }
+
     @Test func クレジットの文字列() {
         let c = CreditsWindowController()
         func strings(_ view: NSView) -> [String] {
