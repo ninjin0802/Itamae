@@ -44,12 +44,41 @@ private extension Main {
 private let upArrow = String(UnicodeScalar(UInt16(NSUpArrowFunctionKey))!)
 private let downArrow = String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)
 
+// キーに反応する項目。AppKit は音声入力と絵文字に、見えている項目と同じ中身の隠れた控えを足すので数えない
+private func keyItems(_ menu: NSMenu) -> [NSMenuItem] {
+    menu.items.filter { item in
+        !item.isHidden || item.allowsKeyEquivalentWhenHidden && !menu.items.contains {
+            !$0.isHidden && $0.title == item.title && $0.action == item.action && $0.target === item.target
+                && $0.keyEquivalent == item.keyEquivalent && $0.keyEquivalentModifierMask == item.keyEquivalentModifierMask
+        }
+    }
+}
+
 extension ToolbarTests {
+    @Test func 見えている項目と同じ中身の隠れた控えだけを重なりから除く() {
+        final class Target: NSObject {}
+        let target = Target()
+        func item(_ action: String, hidden: Bool, target: AnyObject) -> NSMenuItem {
+            let item = NSMenuItem(title: "控え", action: Selector((action)), keyEquivalent: "e")
+            item.target = target
+            item.isHidden = hidden
+            item.allowsKeyEquivalentWhenHidden = hidden
+            return item
+        }
+        func count(_ second: NSMenuItem) -> Int {
+            let menu = NSMenu()
+            menu.items = [item("a:", hidden: false, target: target), second]
+            return keyItems(menu).count
+        }
+        #expect(count(item("a:", hidden: true, target: target)) == 1)
+        #expect(count(item("b:", hidden: true, target: target)) == 2)
+        #expect(count(item("a:", hidden: true, target: Target())) == 2)
+        #expect(count(item("a:", hidden: false, target: target)) == 2)
+    }
+
     @Test func 仕様のコマンドキーはすべてメニューにあり重ならない() throws {
         let m = Main(); defer { m.clean() }
-        // AppKit は音声入力と絵文字の隠れた控えを足す。隠れた項目はキーに反応しないので数えない
-        let items = try #require(NSApp.mainMenu).items.flatMap { $0.submenu?.items ?? [] }
-            .filter { !$0.isHidden || $0.allowsKeyEquivalentWhenHidden }
+        let items = try #require(NSApp.mainMenu).items.flatMap { $0.submenu.map(keyItems) ?? [] }
         let keys = items.filter { !$0.keyEquivalent.isEmpty }.map { item in
             var flags = item.keyEquivalentModifierMask
             if item.keyEquivalent != item.keyEquivalent.lowercased() { flags.insert(.shift) }
