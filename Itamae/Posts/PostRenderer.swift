@@ -123,16 +123,26 @@ enum PostRenderer {
             tag[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .semibold)
             tag[.foregroundColor] = style.accentColor
             if mine.contains(post.number) { append("　自分", tag) }
-            append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　"), head)
+            var searched = head
+            searched[.postSearch] = true
+            append("　", head)
+            append(post.name, searched)
+            append("　\(post.date)", head)
+            if let id = post.id {
+                append("　", head)
+                append("ID:\(id)", searched)
+            }
             if let newFrom, post.number >= newFrom { append("　新着", tag) }
             append("\n", head)
             let segments = parse(post)
+            var body = plain
+            body[.postSearch] = true
             for segment in segments {
                 switch segment {
-                case .text(let string): append(string, plain)
-                case .anchor(let range, let label): link(label, .postAnchor, range, target: label, in: plain)
-                case .link(let url, let label): link(label, .postLink, url, target: url, in: plain)
-                case .thread(let thread, let label): link(label, .postThread, thread, target: label, in: plain)
+                case .text(let string): append(string, body)
+                case .anchor(let range, let label): link(label, .postAnchor, range, target: label, in: body)
+                case .link(let url, let label): link(label, .postLink, url, target: url, in: body)
+                case .thread(let thread, let label): link(label, .postThread, thread, target: label, in: body)
                 }
             }
             append("\n", plain)

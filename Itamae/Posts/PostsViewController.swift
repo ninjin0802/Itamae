@@ -12,9 +12,12 @@ final class PostTextView: NSTextView {
     var moveToStart: () -> Void = {}
     /// 利用者がキーかドラッグで上へ動かした
     var userScrolledUp: () -> Void = {}
+    /// Esc を使ったら true
+    var escape: () -> Bool = { false }
 
     // ページ送りは後から動くことがあるので、キーの意味と実際の位置の両方を見る
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, escape() { return }
         let before = visibleRect.minY
         // ↑、Page Up、Home、⇧Space
         if before > 0, [126, 116, 115].contains(event.keyCode)
@@ -154,6 +157,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let text = PostTextView(usingTextLayoutManager: true)
     let scroll: NSScrollView = PostScrollView()
     let composer: ComposeViewController
+    let find = FindBar()
     /// 列の下端のうち、書き込み欄に隠れる高さ
     private var covered: CGFloat = 0
     private(set) var popover: PostPopover?
@@ -196,7 +200,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private var style: PostStyle?
     private(set) var ranges: [Int: NSRange] = [:]
     /// 表示する順の番号。`ranges` の位置はこの順に並ぶ
-    private var order: [Int] = []
+    private(set) var order: [Int] = []
     /// ツリーで字下げしたレスの幅
     private var indents: [Int: CGFloat] = [:]
     private var isTree = false
@@ -254,6 +258,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
         makeTextView()
         connectMedia()
+        find.posts = self
+        text.escape = { [weak self] in
+            guard let find = self?.find, !find.isHidden else { return false }
+            find.close()
+            return true
+        }
 
         let background = NSBox()
         background.boxType = .custom
@@ -262,7 +272,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         scroll.backgroundColor = .postPage
         placeholder.textColor = .secondaryLabelColor
 
-        let header = NSStackView(views: [noticeBar, separator])
+        let header = NSStackView(views: [noticeBar, separator, find])
         header.orientation = .vertical
         header.spacing = 0
         view = NSView()
@@ -289,6 +299,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             noticeBar.widthAnchor.constraint(equalTo: header.widthAnchor),
+            find.widthAnchor.constraint(equalTo: header.widthAnchor),
             threadTitle.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 13),
             threadTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.inset.width),
             threadTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.inset.width),
@@ -314,7 +325,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                                (NSScrollView.didLiveScrollNotification, #selector(liveScrolled))] {
             NotificationCenter.default.addObserver(self, selector: action, name: name, object: scroll)
         }
-        text.drawCards = { [weak self] in self?.drawCards(in: $0) }
+        text.drawCards = { [weak self] in
+            self?.drawCards(in: $0)
+            self?.find.drawHighlights(in: $0)
+        }
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
         text.moveToStart = { [weak self] in self?.jumpToStart() }
         text.didLayoutViewport = { [weak self] in
@@ -463,6 +477,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             jumpsToEnd = false
             closeViewer()
             media.reset()
+            find.close()
             posts = []
             mine = []
             ranges = [:]
@@ -543,6 +558,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             if jumpsToEnd { move { [self] in endTop() } } else if follows { scrollToEnd() }
         }
         jumpsToEnd = false
+        find.refresh()
         scheduleRead()
     }
 
@@ -1121,6 +1137,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             move { [self] in rects(first).first.map { $0.minY - Self.margin } }
         }
         showPopover(targets, at: first)
+    }
+
+    /// 検索の一致が見えていなければ、そこへ移る
+    func reveal(_ range: NSRange) {
+        stopFollowing()
+        closePopover()
+        if let rect = rects(range).first, readable.contains(rect) { return }
+        move { [self] in rects(range).first.map { $0.minY - readable.height / 3 } }
     }
 
     /// 文字の範囲が画面で占める四角（本文の座標）

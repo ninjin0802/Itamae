@@ -299,6 +299,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window?.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first?.beginSearchInteraction()
     }
 
+    @objc func findInThread(_ sender: Any?) { posts.find.open() }
+
+    @objc func findNext(_ sender: Any?) { posts.find.step(1) }
+
+    @objc func findPrevious(_ sender: Any?) { posts.find.step(-1) }
+
     @objc func refresh(_ sender: Any?) {
         let responder = window?.firstResponder
         let inList = responder === sidebar.outline || responder === threadList.table
@@ -384,7 +390,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             return canNavigate
         case #selector(focusPosts(_:)), #selector(nextPost(_:)), #selector(previousPost(_:)),
              #selector(pageForward(_:)), #selector(pageBackward(_:)),
-             #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)):
+             #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)),
+             #selector(findInThread(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)):
             return canNavigate && posts.canFollow
         case #selector(jumpToNewPost(_:)): return canNavigate && posts.hasNewPosts
         case #selector(previousThread(_:)): return canNavigate && model.canGo(-1)
