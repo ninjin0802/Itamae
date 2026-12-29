@@ -158,7 +158,9 @@ extension CardDrawTests {
             s.now += 11
             await s.model.refresh()
             try await s.wait { s.controller.ranges.count == count }
-            try await Task.sleep(for: .milliseconds(500))
+            // 混んでいるとアニメーションが遅れるので、着くまで待ち、着いた後もそこに留まるかを見る
+            try await s.wait { abs(gap()) < 2 }
+            try await settle(s)
             #expect(abs(gap()) < 2 && s.controller.isFollowing, "\(count): \(gap())")
         }
     }
