@@ -11,12 +11,20 @@ import ItamaeCore
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let preferences = Preferences(defaults: .standard)
         let model = AppModel(directory: .applicationSupportDirectory.appending(path: "Itamae", directoryHint: .isDirectory),
-                             transport: URLSessionTransport(session: URLSession(configuration: .ephemeral)),
+                             transport: URLSessionTransport(session: URLSession(configuration: Self.sessionConfiguration())),
                              preferences: preferences, version: AppInfo.version, now: { Date() })
         self.model = model
         mainWindow = MainWindowController(model: model, preferences: preferences)
         mainWindow?.showWindow(nil)
         mainWindow?.start()
+    }
+
+    // Cookie は Sandbox の中なのでこのアプリ専用。通信先を限っているので、ほかの Cookie は入らない
+    static func sessionConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = .shared
+        configuration.urlCache = nil
+        return configuration
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -45,6 +53,9 @@ import ItamaeCore
             item("いたまえを終了", #selector(NSApplication.terminate(_:)), "q"),
         ])
         add("ファイル", [
+            item("書き込む", #selector(MainWindowController.openCompose(_:)), "n"),
+            item("送信", #selector(MainWindowController.submitPost(_:)), "\r"),
+            .separator(),
             item("お気に入りに追加", #selector(MainWindowController.toggleFavorite(_:)), "d"),
             .separator(),
             item("閉じる", #selector(NSWindow.performClose(_:)), "w"),

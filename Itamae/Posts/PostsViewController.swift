@@ -54,6 +54,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
     let text = NSTextView(usingTextLayoutManager: true)
     let scroll = NSScrollView()
+    let composer: ComposeViewController
+    private var scrollToBottom, scrollToComposer: NSLayoutConstraint!
     private let highlight = NSBox()
     private(set) var popover: PostPopover?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -77,6 +79,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     init(model: AppModel, preferences: Preferences) {
         self.model = model
         self.preferences = preferences
+        composer = ComposeViewController(model: model)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -120,7 +123,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
+        addChild(composer)
+        composer.view.translatesAutoresizingMaskIntoConstraints = false
+        composer.view.isHidden = true
+        composer.onClose = { [weak self] in self?.closeCompose() }
+        view.addSubview(composer.view)
+        scrollToBottom = scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        scrollToComposer = scroll.bottomAnchor.constraint(equalTo: composer.view.topAnchor)
         NSLayoutConstraint.activate([
+            composer.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            composer.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            composer.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollToBottom,
             background.topAnchor.constraint(equalTo: view.topAnchor),
             background.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             background.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -136,7 +150,6 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             titleLine.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             titleLine.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: titleLine.bottomAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             placeholder.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -223,6 +236,29 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { finish() }
         }
+    }
+
+    // MARK: - 書き込み欄
+
+    var isComposeOpen: Bool { !composer.view.isHidden }
+
+    func openCompose() {
+        guard model.thread != nil else { return }
+        setCompose(open: true)
+        composer.focus()
+    }
+
+    func closeCompose() {
+        setCompose(open: false)
+        view.window?.makeFirstResponder(text)
+    }
+
+    private func setCompose(open: Bool) {
+        closePopover()
+        composer.view.isHidden = !open
+        // 同時に有効にならない順で入れ替える
+        (open ? scrollToBottom : scrollToComposer).isActive = false
+        (open ? scrollToComposer : scrollToBottom).isActive = true
     }
 
     // MARK: - 本文

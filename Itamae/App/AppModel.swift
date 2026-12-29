@@ -16,6 +16,14 @@ struct OpenThread {
     var isGone: Bool
 }
 
+enum PostingState: Equatable {
+    case idle
+    case sending
+    case confirm(message: String, form: PostForm)
+    case failed(String)
+    case unknown
+}
+
 /// 画面の状態と操作。遅れて届いた応答は、今も選ばれている板やスレの分だけを画面に出す
 @MainActor @Observable final class AppModel {
     private enum Request: Hashable, Sendable {
@@ -30,6 +38,10 @@ struct OpenThread {
     private(set) var notice: String?
     var filter = ""
     private var failure: (message: String, request: Request)?
+    /// 送ったスレごとの状況と、送った下書き
+    private var postings: [ThreadID: PostingState] = [:]
+    @ObservationIgnored private var sent: [ThreadID: Draft] = [:]
+    @ObservationIgnored var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     private var state = AppState()
     private var listed: [ThreadSummary] = []
@@ -43,6 +55,7 @@ struct OpenThread {
 
     private let directory: URL
     private let client: FiveChClient
+    private let poster: Poster
     private let store: StateStore
     private let logs: LogStore
     private let gate = RefreshGate<Request>()
@@ -53,6 +66,7 @@ struct OpenThread {
          now: @escaping () -> Date) {
         self.directory = directory
         client = FiveChClient(transport: transport, version: version)
+        poster = Poster(transport: transport, version: version)
         store = StateStore(directory: directory)
         logs = LogStore(directory: directory)
         self.preferences = preferences
@@ -214,6 +228,68 @@ struct OpenThread {
         guard state.drafts[id.storageKey] != value else { return }
         state.drafts[id.storageKey] = value
         changed()
+    }
+
+    // MARK: - 書き込み
+
+    var posting: PostingState { thread.flatMap { postings[$0.id] } ?? .idle }
+
+    func submitDraft() async {
+        guard let thread, !thread.isGone else { return }
+        let id = thread.id
+        switch posting {
+        case .sending, .confirm: return
+        case .idle, .failed, .unknown: break
+        }
+        let draft = draft(for: id)
+        guard !draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // 送っている間に終了しても、下書きが残るようにする
+        flush()
+        postings[id] = .sending
+        sent[id] = draft
+        do {
+            let outcome = try await poster.submit(draft, host: thread.host, id: id)
+            await finish(outcome, id)
+        } catch {
+            postings[id] = .failed(Self.message("書き込めませんでした", error))
+        }
+    }
+
+    func confirmPost() async {
+        guard let id = thread?.id, case .confirm(_, let form) = posting else { return }
+        postings[id] = .sending
+        await finish(await poster.confirm(form), id)
+    }
+
+    func cancelPost() {
+        guard let id = thread?.id, case .confirm = posting else { return }
+        postings[id] = nil
+    }
+
+    private func finish(_ outcome: PostOutcome, _ id: ThreadID) async {
+        switch outcome {
+        case .confirm(let message, let form): postings[id] = .confirm(message: message, form: form)
+        case .failure(let message): postings[id] = .failed(message)
+        case .unknown: postings[id] = .unknown
+        case .success:
+            postings[id] = nil
+            var draft = draft(for: id)
+            // 送っている間に書き足した本文は消さない
+            if draft.message == sent[id]?.message {
+                draft.message = ""
+                setDraft(draft, for: id)
+                flush()
+            }
+            await reload(afterPostingTo: id)
+        }
+    }
+
+    private func reload(afterPostingTo id: ThreadID) async {
+        let wait = await gate.waitTime(for: .thread(id), now: now())
+        // 時計の端数で待ち時間が残ると、更新されないまま終わる
+        if wait > 0 { await sleep(.seconds(wait + 0.1)) }
+        guard let thread, thread.id == id else { return }
+        await loadThread(id, host: thread.host, openedAt: now(), manual: false)
     }
 
     func logBytes() -> Int { (try? logs.totalBytes()) ?? 0 }
@@ -408,7 +484,7 @@ struct OpenThread {
     // MARK: - 知らせる文
 
     private func fail(_ request: Request, _ error: any Error) {
-        let message = Self.message(error)
+        let message = Self.message("読み込めませんでした", error)
         notice = message
         failure = (message, request)
     }
@@ -421,9 +497,10 @@ struct OpenThread {
         "あと \(Int(wait.rounded(.up))) 秒で更新できます"
     }
 
-    private static func message(_ error: any Error) -> String {
+    private static func message(_ prefix: String, _ error: any Error) -> String {
         let reason: String
         switch error {
+        case let error as PostError: return error.localizedDescription
         case let error as URLError where error.code == .notConnectedToInternet: return "インターネットに接続できません"
         case let error as URLError: reason = "\(error.code.rawValue)"
         case FetchError.http(let status): reason = "\(status)"
@@ -432,6 +509,6 @@ struct OpenThread {
         case FetchError.invalidContent: reason = "5ch の応答が正しくありません"
         default: reason = error.localizedDescription
         }
-        return "読み込めませんでした（\(reason)）"
+        return "\(prefix)（\(reason)）"
     }
 }

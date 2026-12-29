@@ -141,7 +141,19 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         if case .board(let board) = model.selection { model.toggleFavorite(board) }
     }
 
+    @objc func openCompose(_ sender: Any?) {
+        posts.openCompose()
+    }
+
+    @objc func submitPost(_ sender: Any?) {
+        posts.composer.submit()
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(openCompose(_:)) { return model.thread != nil }
+        if item.action == #selector(submitPost(_:)) {
+            return posts.isComposeOpen && window?.attachedSheet == nil && posts.composer.canSend
+        }
         if item.action == #selector(sortThreads(_:)) {
             item.state = preferences.threadSort == Self.sorts[item.tag].0 ? .on : .off
         }
