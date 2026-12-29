@@ -43,7 +43,8 @@ private final class SidebarOutlineView: NSOutlineView {
     }
 }
 
-final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate,
+    NSSearchFieldDelegate {
     private final class Node: NSObject {
         let id, title: String
         let item: SidebarItem?
@@ -72,6 +73,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private let defaults: UserDefaults
     let outline: NSOutlineView = SidebarOutlineView()
     let delay = SelectionDelay()
+    let field = NSSearchField()
+    /// 絞り込む言葉（そろえた形）。空なら絞っていない
+    private var words: [String] = []
+    private var originBeforeSearch: NSPoint?
     private var roots: [Node] = []
     private var shown: State?
     /// 同じ板はお気に入りと板一覧の両方に並ぶので、どちらの行を選んだかを覚える
@@ -109,7 +114,29 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        view = scroll
+        field.placeholderString = "板を検索"
+        field.setAccessibilityLabel("板を検索")
+        field.sendsSearchStringImmediately = true
+        field.target = self
+        field.action = #selector(search)
+        field.delegate = self
+        // 欄の元の幅で、サイドバーが広がらないようにする
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view = NSView()
+        for part in [field, scroll] {
+            part.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(part)
+        }
+        NSLayoutConstraint.activate([
+            // 信号ボタンとツールバーの下に置く
+            field.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            field.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
     }
 
     override func viewDidLoad() {
@@ -128,25 +155,28 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         isSyncing = true
         defer { isSyncing = false }
         if state.favorites != shown?.favorites || state.categories != shown?.categories {
-            roots = Self.nodes(state)
-            let clip = outline.enclosingScrollView?.contentView
-            let origin = clip?.bounds.origin
-            outline.reloadData()
-            let expanded = Set(defaults.stringArray(forKey: Self.expandedKey) ?? [])
-            for section in roots {
-                outline.expandItem(section)
-                for child in section.children where expanded.contains(child.id) { outline.expandItem(child) }
-            }
-            // 作り直すと先頭へ戻るので、元の位置に戻す
-            if let clip, let origin {
-                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
-                outline.enclosingScrollView?.reflectScrolledClipView(clip)
-            }
+            reload(state, at: outline.enclosingScrollView?.contentView.bounds.origin)
         }
         // 別の所で板が選び直されたら、分類の選択はやめる
         if let category, !isSameRow(category.selection, state.selection) { self.category = nil }
         shown = state
         restoreSelection()
+    }
+
+    private func reload(_ state: State, at origin: NSPoint?) {
+        roots = Self.nodes(state, words)
+        outline.reloadData()
+        let expanded = Set(defaults.stringArray(forKey: Self.expandedKey) ?? [])
+        for section in roots {
+            outline.expandItem(section)
+            // 絞っている間は、一致した板が見えるようにすべて開く
+            for child in section.children where !words.isEmpty || expanded.contains(child.id) { outline.expandItem(child) }
+        }
+        // 作り直すと先頭へ戻るので、指定の位置へ動かす
+        if let clip = outline.enclosingScrollView?.contentView, let origin {
+            clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+            outline.enclosingScrollView?.reflectScrolledClipView(clip)
+        }
     }
 
     private func restoreSelection() {
@@ -180,6 +210,67 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
     }
 
+    // MARK: - 検索
+
+    /// 英字の大小、全角と半角、ひらがなとカタカナをそろえる
+    private static func fold(_ text: String) -> String {
+        let narrow = text.precomposedStringWithCompatibilityMapping
+        return (narrow.applyingTransform(.hiraganaToKatakana, reverse: false) ?? narrow).lowercased()
+    }
+
+    static func words(_ text: String) -> [String] {
+        fold(text).split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    static func board(_ board: Board, contains words: [String]) -> Bool {
+        let name = fold(board.name), directory = fold(board.directory)
+        return words.allSatisfy { name.contains($0) || directory.contains($0) }
+    }
+
+    @objc private func search() {
+        let new = Self.words(field.stringValue)
+        guard new != words else { return }
+        if words.isEmpty { originBeforeSearch = outline.enclosingScrollView?.contentView.bounds.origin }
+        words = new
+        guard let shown else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        reload(shown, at: new.isEmpty ? originBeforeSearch : .zero)
+        restoreSelection()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // 変換中のキーは、変換に使う
+        guard !textView.hasMarkedText() else { return false }
+        search()
+        let first = (0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? Node)?.item != nil }
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            if !words.isEmpty, let first { open(row: first) }
+        case #selector(NSResponder.moveDown(_:)):
+            view.window?.makeFirstResponder(outline)
+            if outline.selectedRow < 0, let first { outline.selectRowIndexes([first], byExtendingSelection: false) }
+        case #selector(NSResponder.cancelOperation(_:)) where !field.stringValue.isEmpty:
+            field.stringValue = ""
+            search()
+        default: return false
+        }
+        return true
+    }
+
+    private func open(row: Int) {
+        guard let node = outline.item(atRow: row) as? Node, let item = node.item else { return }
+        isSyncing = true
+        outline.selectRowIndexes([row], byExtendingSelection: false)
+        outline.scrollRowToVisible(row)
+        isSyncing = false
+        category = nil
+        selectedID = node.id
+        pending = nil
+        delay.cancel()
+        Task.immediate { await model.select(item) }
+    }
+
     // MARK: - 分類の開閉
 
     @objc private func rowClicked() {
@@ -192,12 +283,20 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return true
     }
 
-    private static func nodes(_ state: State) -> [Node] {
-        let favorites = state.favorites.map { Node("favorite/\($0.directory)", $0.name, item: .board($0)) }
-        let categories = state.categories.map { category in
-            Node("category/\(category.name)", category.name, children: category.boards.map {
+    private static func nodes(_ state: State, _ words: [String]) -> [Node] {
+        func matching(_ boards: [Board]) -> [Board] { boards.filter { board($0, contains: words) } }
+        let favorites = matching(state.favorites).map { Node("favorite/\($0.directory)", $0.name, item: .board($0)) }
+        let categories = state.categories.compactMap { category -> Node? in
+            let boards = matching(category.boards)
+            if !words.isEmpty, boards.isEmpty { return nil }
+            return Node("category/\(category.name)", category.name, children: boards.map {
                 Node("board/\(category.name)/\($0.directory)", $0.name, item: .board($0))
             })
+        }
+        if !words.isEmpty {
+            let found = [Node("favorites", "お気に入り", children: favorites, isSection: true),
+                         Node("menu", "板一覧", children: categories, isSection: true)].filter { !$0.children.isEmpty }
+            return found.isEmpty ? [Node("empty", "見つかりませんでした")] : found
         }
         return [
             Node("favorites", "お気に入り",
@@ -241,7 +340,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? Node else { return nil }
-        let isHint = node.id == "hint"
+        let isHint = node.id == "hint" || node.id == "empty"
         let text = isHint ? NSTextField(wrappingLabelWithString: node.title) : NSTextField(labelWithString: node.title)
         text.isSelectable = false
         if isHint {
@@ -286,9 +385,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func remember(_ notification: Notification, expanded: Bool) {
         guard let node = notification.userInfo?["NSObject"] as? Node, !node.isSection else { return }
-        var ids = Set(defaults.stringArray(forKey: Self.expandedKey) ?? [])
-        if expanded { ids.insert(node.id) } else { ids.remove(node.id) }
-        defaults.set(ids.sorted(), forKey: Self.expandedKey)
+        // 絞っている間の開閉は覚えない
+        if words.isEmpty {
+            var ids = Set(defaults.stringArray(forKey: Self.expandedKey) ?? [])
+            if expanded { ids.insert(node.id) } else { ids.remove(node.id) }
+            defaults.set(ids.sorted(), forKey: Self.expandedKey)
+        }
         // 閉じていた分類を開いたら、選んでいる板の行を選び直す
         if expanded, !isSyncing {
             isSyncing = true

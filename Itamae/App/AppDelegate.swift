@@ -199,6 +199,7 @@ import UserNotifications
             item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             item("スレ名で絞り込む", #selector(MainWindowController.searchThreads(_:)), "f", [.command, .option]),
+            item("板を検索", #selector(MainWindowController.searchBoards(_:)), "b", [.command, .option]),
             .separator(),
             item("スレ内を検索…", #selector(MainWindowController.findInThread(_:)), "f"),
             item("次を検索", #selector(MainWindowController.findNext(_:)), "g"),

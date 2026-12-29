@@ -5,7 +5,7 @@ import Testing
 
 private let first = Board(name: "board0", host: "egg.5ch.io", directory: "b0")
 
-private actor MenuTransport: HTTPTransport {
+actor MenuTransport: HTTPTransport {
     private(set) var requests: [String] = []
     private var host = "egg.5ch.io"
 
@@ -26,7 +26,7 @@ private actor MenuTransport: HTTPTransport {
 }
 
 /// 画面に出さないウインドウに置いたサイドバー。行は 見出し、案内、見出し、読んだスレ、見出し、c1、c2
-@MainActor private final class Side {
+@MainActor final class Side {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let suite = "ItamaeTests.\(UUID().uuidString)"
     let defaults: UserDefaults
