@@ -49,4 +49,24 @@ import Testing
         NSApp.sendAction(action, to: item.target, from: item)
         #expect(!m.controller.posts.isComposeOpen)
     }
+
+    @Test func 番号順とツリーはツールバーとメニューで切り替える() throws {
+        let m = Main(); defer { m.clean() }
+        let group = try #require(try m.item("mode") as? NSToolbarItemGroup)
+        #expect(group.subitems.map(\.label) == ["番号順", "ツリー"] && group.selectedIndex == 0)
+        group.selectedIndex = 1
+        NSApp.sendAction(try #require(group.action), to: group.target, from: group)
+        #expect(m.preferences.showsTree)
+
+        let entry = NSMenuItem(title: "", action: #selector(MainWindowController.toggleTree(_:)), keyEquivalent: "")
+        #expect(m.controller.validateMenuItem(entry) && entry.state == .on)
+        m.controller.toggleTree(nil)
+        #expect(!m.preferences.showsTree)
+        #expect(m.controller.validateMenuItem(entry) && entry.state == .off)
+
+        let menu = try #require(NSApp.mainMenu)
+        #expect(menu.items.map { $0.submenu?.title } == ["いたまえ", "ファイル", "編集", "表示", "ウインドウ"])
+        let view = try #require(menu.items[3].submenu?.items.first)
+        #expect(view.title == "ツリーで表示" && view.keyEquivalent == "T" && view.keyEquivalentModifierMask == .command)
+    }
 }

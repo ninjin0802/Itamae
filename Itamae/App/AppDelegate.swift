@@ -69,6 +69,7 @@ import ItamaeCore
             item("ペースト", #selector(NSText.paste(_:)), "v"),
             item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
         ])
+        add("表示", [item("ツリーで表示", #selector(MainWindowController.toggleTree(_:)), "T")])
         add("ウインドウ", [item("しまう", #selector(NSWindow.performMiniaturize(_:)), "m")])
         NSApp.windowsMenu = main.items.last?.submenu
         return main

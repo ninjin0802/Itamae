@@ -207,6 +207,9 @@ enum PostingState: Equatable {
         if state.threads[id.storageKey]?.readUpTo != before { changed() }
     }
 
+    /// 開いているスレの既読位置
+    var readUpTo: Int { thread.flatMap { state.threads[$0.id.storageKey]?.readUpTo } ?? 0 }
+
     func unread(_ summary: ThreadSummary) -> Int? { state.unread(summary) }
 
     func momentum(_ summary: ThreadSummary) -> Int { Int(summary.momentum(now: now()).rounded()) }

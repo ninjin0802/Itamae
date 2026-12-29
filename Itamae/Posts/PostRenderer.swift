@@ -32,9 +32,16 @@ struct RenderedThread {
 }
 
 enum PostRenderer {
-    static func render(_ posts: [Post], style: PostStyle) -> RenderedThread {
+    /// ツリーの字下げ。本文の幅 `width` を 240 pt より細くしない
+    static func indent(depth: Int, width: CGFloat) -> CGFloat {
+        min(CGFloat(min(depth, 5)) * 20, max(0, width - 240))
+    }
+
+    /// `posts` は表示する順
+    static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
+                       body parse: (Post) -> [PostSegment] = { PostBody.parse($0.rawBody) }) -> RenderedThread {
         let size = style.fontSize
-        let body = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
+        let font = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
         let small = NSFont.systemFont(ofSize: (size * 0.8).rounded())
 
         let headParagraph = NSMutableParagraphStyle()
@@ -48,7 +55,7 @@ enum PostRenderer {
             .font: small, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: headParagraph,
         ]
         let plain: [NSAttributedString.Key: Any] = [
-            .font: body, .foregroundColor: NSColor.labelColor, .paragraphStyle: bodyParagraph,
+            .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: bodyParagraph,
         ]
 
         let text = NSMutableAttributedString()
@@ -56,7 +63,8 @@ enum PostRenderer {
         func append(_ string: String, _ attributes: [NSAttributedString.Key: Any]) {
             text.append(NSAttributedString(string: string, attributes: attributes))
         }
-        func link(_ label: String, _ key: NSAttributedString.Key, _ value: Any, target: Any) {
+        func link(_ label: String, _ key: NSAttributedString.Key, _ value: Any, target: Any,
+                  in plain: [NSAttributedString.Key: Any]) {
             var attributes = plain
             attributes[key] = value
             // 標準の属性も付けると、指の形のカーソル、クリック、VoiceOver のリンクが使える
@@ -64,20 +72,39 @@ enum PostRenderer {
             attributes[.foregroundColor] = NSColor.controlAccentColor
             append(label, attributes)
         }
+        func indented(_ attributes: [NSAttributedString.Key: Any], _ indent: CGFloat) -> [NSAttributedString.Key: Any] {
+            guard indent > 0, let paragraph = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy()
+                    as? NSMutableParagraphStyle
+            else { return attributes }
+            paragraph.firstLineHeadIndent = indent
+            paragraph.headIndent = indent
+            var attributes = attributes
+            attributes[.paragraphStyle] = paragraph
+            return attributes
+        }
         for post in posts {
             let start = text.length
+            let indent = indents[post.number] ?? 0
+            let head = indented(head, indent), plain = indented(plain, indent)
             var number = head
             number[.postNumber] = post.number
             number[.font] = NSFont.systemFont(ofSize: (size * 0.87).rounded(), weight: .bold)
             number[.foregroundColor] = NSColor.labelColor
             append("\(post.number)", number)
-            append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　") + "\n", head)
-            for segment in PostBody.parse(post.rawBody) {
+            append((["", post.name, post.date] + (post.id.map { ["ID:\($0)"] } ?? [])).joined(separator: "　"), head)
+            if let newFrom, post.number >= newFrom {
+                var tag = head
+                tag[.font] = NSFont.systemFont(ofSize: small.pointSize, weight: .semibold)
+                tag[.foregroundColor] = NSColor.controlAccentColor
+                append("　新着", tag)
+            }
+            append("\n", head)
+            for segment in parse(post) {
                 switch segment {
                 case .text(let string): append(string, plain)
-                case .anchor(let range, let label): link(label, .postAnchor, range, target: label)
-                case .link(let url, let label): link(label, .postLink, url, target: url)
-                case .thread(let thread, let label): link(label, .postThread, thread, target: label)
+                case .anchor(let range, let label): link(label, .postAnchor, range, target: label, in: plain)
+                case .link(let url, let label): link(label, .postLink, url, target: url, in: plain)
+                case .thread(let thread, let label): link(label, .postThread, thread, target: label, in: plain)
                 }
             }
             append("\n", plain)

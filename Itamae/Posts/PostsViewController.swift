@@ -49,6 +49,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let posts: [Post]
         let firstUnread: Int?
         let style: PostStyle
+        let showsTree: Bool
     }
 
     /// 画面の先頭にあるレスと、画面の上端からのずれ
@@ -79,6 +80,17 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private var posts: [Post] = []
     private var style: PostStyle?
     private(set) var ranges: [Int: NSRange] = [:]
+    /// 表示する順の番号。`ranges` の位置はこの順に並ぶ
+    private var order: [Int] = []
+    /// ツリーで字下げしたレスの幅
+    private var indents: [Int: CGFloat] = [:]
+    private var isTree = false
+    /// 今の字下げを組んだときの上限
+    private var builtLimit: CGFloat = 0
+    /// 新着の最初の番号
+    private var firstNew: Int?
+    /// ツリーで画面に見えた番号。開いている間だけ覚える
+    private var seen: Set<Int> = []
     /// 境目の線を前に出しているレス
     private(set) var divider: Int?
     /// 開いてから利用者がまだ動かしていなければ、その位置
@@ -208,7 +220,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                       id: model.thread?.id, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
-                                       lineSpacing: preferences.lineSpacing))
+                                       lineSpacing: preferences.lineSpacing),
+                      showsTree: preferences.showsTree)
             }) {
                 guard let self else { return }
                 notice.stringValue = state.notice ?? ""
@@ -237,6 +250,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         resizeTask?.cancel()
         let finish = { [weak self] in
             guard let self else { return }
+            // 字下げの上限は幅で変わる
+            if isTree, !posts.isEmpty, builtLimit != indentLimit { rebuild() }
             finishLayout()
             restore(resizeAnchor)
             resizeAnchor = nil
@@ -281,6 +296,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             closePopover()
             posts = []
             ranges = [:]
+            order = []
+            indents = [:]
+            seen = []
+            firstNew = nil
             divider = nil
             selectedPost = nil
             openedAt = nil
@@ -290,18 +309,22 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
         // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
         defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
-        guard !state.posts.isEmpty, state.posts != posts || state.style != style else { return }
+        guard !state.posts.isEmpty, state.posts != posts || state.style != style || state.showsTree != isTree
+        else { return }
 
         let isFirst = posts.isEmpty
-        let isAppend = !isFirst && state.style == style && state.posts.starts(with: posts)
+        // ツリーは途中に入るので、末尾に足すだけでは済まない
+        let isAppend = !isFirst && !isTree && !state.showsTree && state.style == style
+            && state.posts.starts(with: posts)
         // 末尾では高さの端数で位置がわずかにずれる
         let isUnmoved = openedAt.map { abs($0 - clip.bounds.minY) < 1 } ?? false
         let anchor = isFirst ? nil : topPost()
         let added = state.posts.count != posts.count
-        // 線は、開いた時点か増えた時点の位置から動かさない
-        let newDivider = added ? state.firstUnread.flatMap { $0 > 1 ? $0 : nil } ?? divider : divider
         closePopover()
         style = state.style
+        isTree = state.showsTree
+        // 線は、開いた時点か増えた時点の位置から動かさない
+        if added { firstNew = state.firstUnread.flatMap { $0 > 1 ? $0 : nil } ?? firstNew }
 
         if isAppend {
             removeDivider()
@@ -309,27 +332,58 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style)
             replace(NSRange(location: start, length: 0), with: rendered.text)
             ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
+            order += state.posts[posts.count...].map(\.number)
+            posts = state.posts
+            insertDivider(before: firstNew)
         } else {
-            let rendered = PostRenderer.render(state.posts, style: state.style)
-            replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
-            ranges = rendered.ranges
-            divider = nil
+            posts = state.posts
+            rebuild()
         }
-        posts = state.posts
-        insertDivider(before: newDivider)
         finishLayout()
 
         if isFirst {
             // 新着がないのは全部読んだスレだけなので、末尾から見せる
-            scrollTo(divider != nil ? dividerTop() : state.firstUnread == nil ? .greatestFiniteMagnitude : 0)
+            scrollTo(newTop() ?? (state.firstUnread == nil ? .greatestFiniteMagnitude : 0))
             openedAt = clip.bounds.minY
-        } else if isUnmoved, added, divider != nil {
-            scrollTo(dividerTop())
+        } else if isUnmoved, added, let top = newTop() {
+            scrollTo(top)
             openedAt = nil
         } else {
             restore(anchor)
         }
         scheduleRead()
+    }
+
+    private var indentLimit: CGFloat {
+        PostRenderer.indent(depth: .max, width: text.textContainer?.size.width ?? 0)
+    }
+
+    /// 本文の全体を今の順で組み直す
+    private func rebuild() {
+        guard let style else { return }
+        let rendered: RenderedThread
+        indents = [:]
+        builtLimit = indentLimit
+        if isTree {
+            // 返信先を調べる解析と本文の組み立てで、同じ結果を使う
+            let bodies = Dictionary(uniqueKeysWithValues: posts.map { ($0.number, PostBody.parse($0.rawBody)) })
+            let rows = ReplyTree.arrange(posts) { bodies[$0.number]! }
+            let width = text.textContainer?.size.width ?? 0
+            for row in rows where row.depth > 0 {
+                indents[row.post.number] = PostRenderer.indent(depth: row.depth, width: width)
+            }
+            order = rows.map(\.post.number)
+            rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew) {
+                bodies[$0.number]!
+            }
+        } else {
+            order = posts.map(\.number)
+            rendered = PostRenderer.render(posts, style: style)
+        }
+        replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
+        ranges = rendered.ranges
+        divider = nil
+        if !isTree { insertDivider(before: firstNew) }
     }
 
     private func replace(_ range: NSRange, with string: NSAttributedString) {
@@ -355,9 +409,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     private func shift(from number: Int, by length: Int) {
-        for (key, range) in ranges where key >= number {
-            ranges[key] = NSRange(location: range.location + length, length: range.length)
+        guard let start = order.firstIndex(of: number) else { return }
+        for key in order[start...] { ranges[key]!.location += length }
+    }
+
+    /// 表示の順で、`isBefore` が成り立たなくなる最初の位置（二分探索）
+    private func firstIndex(after isBefore: (NSRange) -> Bool) -> Int {
+        var low = 0, high = order.count
+        while low < high {
+            let middle = (low + high) / 2
+            if isBefore(ranges[order[middle]]!) { low = middle + 1 } else { high = middle }
         }
+        return low
     }
 
     // TextKit 2 は画面外の高さが見積もりなので、全体を配置して位置を確かなものにする
@@ -421,7 +484,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         guard clip.bounds.minY > 0, let fragment = fragment(atY: clip.bounds.minY) else { return nil }
         let at = offset(fragment.rangeInElement.location)
         // 境目の線が先頭なら、次のレスを基準にする
-        guard let number = ranges.filter({ NSMaxRange($0.value) > at }).keys.min(), let top = top(of: number) else { return nil }
+        let index = firstIndex { NSMaxRange($0) <= at }
+        guard index < order.count, case let number = order[index], let top = top(of: number) else { return nil }
         return (number, top - clip.bounds.minY)
     }
 
@@ -435,8 +499,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func cardRect(_ number: Int) -> NSRect? {
         guard let range = ranges[number], let top = top(of: number), let bottom = lineBottom(NSMaxRange(range) - 1)
         else { return nil }
-        return NSRect(x: Self.inset.width - cardPadding.width, y: top - cardPadding.height,
-                      width: (text.textContainer?.size.width ?? 0) + cardPadding.width * 2,
+        let indent = indents[number] ?? 0
+        return NSRect(x: Self.inset.width - cardPadding.width + indent, y: top - cardPadding.height,
+                      width: (text.textContainer?.size.width ?? 0) + cardPadding.width * 2 - indent,
                       height: bottom - top + cardPadding.height * 2)
     }
 
@@ -456,12 +521,24 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         // カードは段落より少し下まで伸びるので、上に余裕を持って探し始める
         guard !posts.isEmpty, let first = fragment(atY: rect.minY - 40) else { return }
         let at = offset(first.rangeInElement.location)
-        guard let start = posts.firstIndex(where: { ranges[$0.number].map { NSMaxRange($0) > at } == true }) else { return }
+        let start = firstIndex { NSMaxRange($0) <= at }
         // separatorColor は薄いので、コントラストを上げる設定では濃い色にする
         let border: NSColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .secondaryLabelColor : .separatorColor
-        for post in posts[start...] {
-            guard let card = cardRect(post.number), card.minY < rect.maxY else { break }
-            let isSelected = post.number == selectedPost
+        for index in start..<order.count {
+            let number = order[index]
+            // 縦線はカードの上の間にも引くので、その分だけ先まで見る
+            guard let card = cardRect(number), card.minY - 12 < rect.maxY else { break }
+            if indents[number] != nil {
+                let top = index > 0 ? cardRect(order[index - 1])?.maxY ?? card.minY : card.minY
+                border.setFill()
+                // 段ごとに、親とのつながりを示す線を引く
+                var x = Self.inset.width - cardPadding.width + 8
+                while x < card.minX - 2 {
+                    NSRect(x: x, y: top, width: 1, height: card.maxY - top).fill(using: .sourceOver)
+                    x += 20
+                }
+            }
+            let isSelected = number == selectedPost
             let width: CGFloat = isSelected ? 2 : 1
             let path = NSBezierPath(roundedRect: card.insetBy(dx: width / 2, dy: width / 2), xRadius: 10, yRadius: 10)
             NSColor.postCard.setFill()
@@ -484,16 +561,33 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         readTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             // 別のスレに切り替わっていれば、番号を渡さない
-            guard !Task.isCancelled, let self, model.thread?.id == shownID, let number = lastVisiblePost() else { return }
-            model.markRead(upTo: number)
+            guard !Task.isCancelled, let self, model.thread?.id == shownID else { return }
+            if isTree {
+                seen.formUnion(visiblePosts())
+                model.markRead(upTo: readThrough())
+            } else if let number = lastVisiblePost() {
+                model.markRead(upTo: number)
+            }
         }
     }
 
+    // 大きな番号が上にも出るので、既読位置から途切れず見えた所までにする
+    private func readThrough() -> Int {
+        var read = model.readUpTo
+        for post in posts.drop(while: { $0.number <= read }) {
+            guard seen.contains(post.number) else { break }
+            read = post.number
+        }
+        return read
+    }
+
     /// 番号の行が画面に見えているレスのうち、最大の番号
-    func lastVisiblePost() -> Int? {
+    func lastVisiblePost() -> Int? { visiblePosts().max() }
+
+    private func visiblePosts() -> [Int] {
         let visible = clip.bounds
-        guard visible.height > 0, let first = fragment(atY: visible.minY) else { return nil }
-        var last: Int?
+        guard visible.height > 0, let first = fragment(atY: visible.minY) else { return [] }
+        var found: [Int] = []
         layout.enumerateTextLayoutFragments(from: first.rangeInElement.location) { fragment in
             let origin = self.text.textContainerOrigin.y + fragment.layoutFragmentFrame.minY
             guard origin < visible.maxY else { return false }
@@ -502,11 +596,11 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                let number = self.text.textStorage!.attribute(.postNumber, at: at, effectiveRange: nil) as? Int,
                let line = fragment.textLineFragments.first?.typographicBounds,
                origin + line.maxY > visible.minY, origin + line.minY < visible.maxY {
-                last = number
+                found.append(number)
             }
             return true
         }
-        return last
+        return found
     }
 
     // MARK: - 操作
@@ -519,7 +613,22 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     }
 
     func jumpToFirstUnread() {
-        if divider != nil { scrollTo(dividerTop()) }
+        guard isTree else {
+            if divider != nil { scrollTo(dividerTop()) }
+            return
+        }
+        guard let firstNew else { return }
+        // 今の位置より下の次の新着へ。なければ最初へ戻る
+        let limit = max(0, text.frame.height - clip.bounds.height)
+        let targets = order.lazy.filter { $0 >= firstNew }.compactMap { self.top(of: $0) }.map { min($0 - Self.margin, limit) }
+        if let y = targets.first(where: { $0 > self.clip.bounds.minY + 1 }) ?? targets.first { scrollTo(y) }
+    }
+
+    /// 最初の新着が見える位置。新着がなければ nil
+    private func newTop() -> CGFloat? {
+        guard isTree else { return divider == nil ? nil : dividerTop() }
+        guard let firstNew, let number = order.first(where: { $0 >= firstNew }), let top = top(of: number) else { return nil }
+        return top - Self.margin
     }
 
     /// 選んでいるレスの `>>1` の先を出す
@@ -629,15 +738,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     func rotor(_ rotor: NSAccessibilityCustomRotor,
                resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
         let current = parameters.currentItem.map(\.targetRange).flatMap { $0.location == NSNotFound ? nil : $0.location }
-        let sorted = ranges.sorted { $0.key < $1.key }
-        let next = parameters.searchDirection == .next
-            ? sorted.first { current == nil || $0.value.location > current! }
-            : sorted.last { current == nil || $0.value.location < current! }
-        guard let next else { return nil }
+        let index = parameters.searchDirection == .next
+            ? current.map { at in firstIndex { $0.location <= at } } ?? 0
+            : (current.map { at in firstIndex { $0.location < at } } ?? order.count) - 1
+        guard order.indices.contains(index), let next = ranges[order[index]] else { return nil }
         let result = NSAccessibilityCustomRotor.ItemResult(targetElement: text)
-        result.targetRange = next.value
+        result.targetRange = next
         result.customLabel = (text.string as NSString).substring(with: (text.string as NSString)
-            .paragraphRange(for: NSRange(location: next.value.location, length: 0)))
+            .paragraphRange(for: NSRange(location: next.location, length: 0)))
             .trimmingCharacters(in: .newlines)
         return result
     }

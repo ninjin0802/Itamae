@@ -9,6 +9,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         static let posts = NSToolbarItem.Identifier("postsSeparator")
         static let progress = NSToolbarItem.Identifier("progress")
         static let compose = NSToolbarItem.Identifier("compose")
+        static let mode = NSToolbarItem.Identifier("mode")
     }
 
     private static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
@@ -20,6 +21,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     let threadList: ThreadListViewController
     let posts: PostsViewController
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
+    private let mode = NSToolbarItemGroup(itemIdentifier: Item.mode, titles: ["番号順", "ツリー"], selectionMode: .selectOne,
+                                          labels: ["番号順", "ツリー"], target: nil, action: nil)
 
     init(model: AppModel, preferences: Preferences, defaults: UserDefaults = .standard) {
         self.model = model
@@ -50,6 +53,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         split.splitView.autosaveName = "MainSplit"
         window.setFrameAutosaveName("Main")
         super.init(window: window)
+
+        mode.label = "表示の順"
+        mode.target = self
+        mode.action = #selector(selectMode(_:))
+        Task { [weak self, preferences] in
+            for await showsTree in Observations({ preferences.showsTree }) {
+                guard let self else { return }
+                mode.selectedIndex = showsTree ? 1 : 0
+            }
+        }
+        // 最初の観測を待たずに、覚えている側を選んでおく
+        mode.selectedIndex = preferences.showsTree ? 1 : 0
 
         let toolbar = NSToolbar(identifier: "Main")
         toolbar.delegate = self
@@ -87,7 +102,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.compose]
+        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.mode, Item.compose]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -122,6 +137,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
             return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split.splitView, dividerIndex: 1)
         case Item.progress:
             return progress
+        case Item.mode:
+            return mode
         case Item.compose:
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "書き込む"
@@ -151,6 +168,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         if case .board(let board) = model.selection { model.toggleFavorite(board) }
     }
 
+    @objc private func selectMode(_ sender: NSToolbarItemGroup) {
+        preferences.showsTree = sender.selectedIndex == 1
+    }
+
+    @objc func toggleTree(_ sender: Any?) {
+        preferences.showsTree.toggle()
+    }
+
     @objc func openCompose(_ sender: Any?) {
         posts.openCompose()
     }
@@ -169,6 +194,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
+        if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }
         if item.action == #selector(submitPost(_:)) {
             return posts.isComposeOpen && window?.attachedSheet == nil && posts.composer.canSend
         }
