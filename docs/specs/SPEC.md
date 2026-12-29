@@ -908,7 +908,7 @@ PR の本文に書くこと: 何を変えたか、なぜか、どう確かめた
 | `ItamaeCore` のビルドとテスト | 同じサーバー。Docker（`compose.yaml`）の中 |
 | アプリのビルドとテスト、画面の確認、確認用の配布物の作成 | 手元の Mac（Xcode 27.3 を確認済み）。AppKit は Linux でビルドできないため |
 | 公開する版のビルド | GitHub Actions の `release.yml` |
-| ソースの保管 | GitHub の個人アカウント（リモートは未設定） |
+| ソースの保管 | GitHub の個人アカウントの公開リポジトリ（https://github.com/ninjin0802/Itamae） |
 
 ```
 サーバー（コード、Core のテスト）─┬─ 作業中のコードを写す ─▶ 手元の Mac（アプリのビルド、テスト、画面の確認）
