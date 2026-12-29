@@ -140,7 +140,19 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
         try await s.open(viewB, count: 2)
         try await s.open(viewA, count: 40)
         #expect(s.controller.divider == nil)
-        #expect(abs(s.y - (s.controller.text.frame.height - s.height)) < 1 && s.y > 0)
+        #expect(abs(s.y - (s.controller.text.frame.height - s.height)) < 1 && s.y > 0,
+                "y \(s.y) 本文 \(s.controller.text.frame.height) 画面 \(s.height) 既読 \(s.readUpTo)")
+    }
+
+    @Test func 画面の高さが変わっても本文の下に余白を足さない() async throws {
+        let s = Screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewA), dat(2))
+        try await s.open(viewA, count: 2)
+        for height: CGFloat in [800, 450] {
+            s.window.setContentSize(NSSize(width: 600, height: height))
+            s.controller.view.layoutSubtreeIfNeeded()
+            #expect(s.controller.text.frame.height == s.height)
+        }
     }
 
     @Test func 題名の下に区切り線を入れる() async throws {

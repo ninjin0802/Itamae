@@ -194,7 +194,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         text.textContainerInset = Self.inset
         text.textContainer?.lineFragmentPadding = 0
         text.textContainer?.widthTracksTextView = false
-        text.isVerticallyResizable = true
+        // 自分で高さを変えると、末尾へ移った後で位置がずれる。高さは fitHeight だけで決める
+        text.isVerticallyResizable = false
         text.autoresizingMask = .width
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         text.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .cursor: NSCursor.pointingHand]
@@ -209,6 +210,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         scroll.hasVerticalScroller = true
         clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+                                               object: clip)
+        clip.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(fitHeight), name: NSView.frameDidChangeNotification,
                                                object: clip)
     }
 
@@ -426,10 +430,14 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     // TextKit 2 は画面外の高さが見積もりなので、全体を配置して位置を確かなものにする
     private func finishLayout() {
         layout.ensureLayout(for: layout.documentRange)
-        // sizeToFit は内容が増えても高さが追いつかないことがある
+        fitHeight()
+        text.needsDisplay = true
+    }
+
+    // sizeToFit は内容が増えても高さが追いつかないことがある
+    @objc private func fitHeight() {
         let height = layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2
         text.setFrameSize(NSSize(width: text.frame.width, height: max(height, clip.bounds.height)))
-        text.needsDisplay = true
     }
 
     func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation,

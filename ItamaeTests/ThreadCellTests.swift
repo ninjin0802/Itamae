@@ -25,6 +25,17 @@ private actor ListTransport: HTTPTransport {
     }
 }
 
+/// 選択の待ちを実時間にせず、テストから終わらせる
+@MainActor private final class Gate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var count: Int { waiting.count }
+    func wait() async { await withCheckedContinuation { waiting.append($0) } }
+    func open() {
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}
+
 @MainActor struct ThreadCellTests {
     @Test func 行の文字列と読み上げ() {
         let row = ThreadRow(id: a, title: "タイトル", count: 13, momentum: 86, unread: 3)
@@ -175,6 +186,8 @@ private actor ListTransport: HTTPTransport {
         let list = ThreadListViewController(model: model, preferences: preferences)
         list.loadViewIfNeeded()
         list.delay.isKeyEvent = { true }
+        let gate = Gate()
+        list.delay.wait = { await gate.wait() }
         await transport.set([(a, "A", 1), (b, "B", 1), (c, "C", 1)])
         await model.select(.board(board))
         try await wait { list.rows.count == 3 }
@@ -188,6 +201,8 @@ private actor ListTransport: HTTPTransport {
         try await wait { list.rows.map(\.id) == [c, a, b] }
         #expect(list.table.selectedRow == 2)
         #expect(await transport.requests.filter { $0.hasSuffix(".dat") }.isEmpty)
+        try await wait { gate.count == 2 }
+        gate.open()
         try await wait { model.thread?.id == b && model.thread?.title == "title" }
         #expect(await transport.requests.filter { $0.hasSuffix(".dat") } == ["https://egg.5ch.io/soft/dat/\(b.key).dat"])
 
@@ -212,6 +227,8 @@ private actor ListTransport: HTTPTransport {
         let sidebar = SidebarViewController(model: model, defaults: defaults)
         sidebar.loadViewIfNeeded()
         sidebar.delay.isKeyEvent = { true }
+        let gate = Gate()
+        sidebar.delay.wait = { await gate.wait() }
         await model.start()
         try await wait { sidebar.outline.numberOfRows == 7 }
         let hint = sidebar.outline.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NSTableCellView
@@ -226,7 +243,9 @@ private actor ListTransport: HTTPTransport {
             sidebar.fill(menu, row: 1)
             return !menu.items.isEmpty
         }
-        #expect(sidebar.outline.selectedRow == 6)
+        #expect(sidebar.outline.selectedRow == 6 && model.selection == nil)
+        try await wait { gate.count == 1 }
+        gate.open()
         try await wait { model.selection == .board(board) }
     }
 
