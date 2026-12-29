@@ -630,24 +630,24 @@ Itamae/
 ├── Itamae.xcodeproj/
 ├── ItamaeTests/                 アプリ本体のテスト（Mac で実行）
 ├── Itamae/                      アプリ本体（Mac でビルド）
-│   ├── App/                     起動、ウインドウ、メニュー、自動更新、設定の値
+│   ├── App/                     起動、ウインドウ、メニュー、自動更新、返信の通知、設定の値
 │   ├── Boards/                  板一覧の画面
 │   ├── Threads/                 スレ一覧の画面
-│   ├── Posts/                   レスの画面、ポップアップ
+│   ├── Posts/                   レスの画面、タブ、スレ内の検索、ポップアップ
 │   ├── Search/                  全板のスレタイ検索の画面
 │   ├── Media/                   画像と動画の読み込み、枠、大きな表示
 │   ├── Compose/                 書き込み欄、スレ立ての画面、確認画面
-│   ├── Settings/                設定画面
+│   ├── Settings/                設定画面（NG の一覧も）
 │   ├── Credits/                 クレジット画面
 │   └── Resources/               アイコン、色、フォント、Info.plist
 ├── ItamaeCore/                  通信・解析・保存（Linux でも動く）
 │   ├── Package.swift
 │   ├── Sources/ItamaeCore/
-│   │   ├── Network/             取得、続きの取得、間隔の制御
-│   │   ├── Parsing/             板一覧、subject.txt、dat、画像と動画のリンク
+│   │   ├── Network/             取得、続きの取得、間隔の制御、スレタイ検索
+│   │   ├── Parsing/             板一覧、subject.txt、dat、画像と動画のリンク、AA の見分け
 │   │   ├── Posting/             フォームの読み取り、送信、応答の判定
-│   │   ├── Storage/             ログ、既読、お気に入り
-│   │   └── Models/              板、スレ、レス、返信のツリー、並べ替え
+│   │   ├── Storage/             ログ、既読、お気に入り、タブ、NG
+│   │   └── Models/              板、スレ、レス、返信のツリー、並べ替え、NG、自分への返信
 │   └── Tests/ItamaeCoreTests/   通信・解析・保存のテスト
 ├── scripts/
 │   ├── core-test.sh             サーバーの Docker で Core をテスト
