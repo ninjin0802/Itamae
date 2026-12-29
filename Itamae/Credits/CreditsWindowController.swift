@@ -54,6 +54,10 @@ final class CreditsWindowController: NSWindowController {
             icon.widthAnchor.constraint(equalToConstant: 96),
             icon.heightAnchor.constraint(equalToConstant: 96),
         ])
+        // 縦並びでは左右の edgeInsets だけだと長い行が端に接する
+        NSLayoutConstraint.activate(stack.arrangedSubviews.map {
+            $0.leadingAnchor.constraint(greaterThanOrEqualTo: stack.leadingAnchor, constant: 20)
+        })
         window.contentView = stack
         window.setContentSize(stack.fittingSize)
         window.center()

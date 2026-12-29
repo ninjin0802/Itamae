@@ -184,7 +184,7 @@ import Testing
         #expect(button.width >= c.uninstall.intrinsicContentSize.width)
     }
 
-    @Test func クレジットの文字列() {
+    @Test func クレジットの文字列() throws {
         let c = CreditsWindowController()
         func strings(_ view: NSView) -> [String] {
             let own = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title
@@ -195,6 +195,14 @@ import Testing
                      "5ちゃんねる公式のアプリではありません",
                      "PINKちゃんねる（BBSPINK）の公式アプリでもありません", "http://www.bbspink.com/"] {
             #expect(all.contains(text), "\(text)")
+        }
+
+        // どの行も、窓の左右の端に接しない
+        let stack = try #require(c.window!.contentView as? NSStackView)
+        stack.layoutSubtreeIfNeeded()
+        for view in stack.arrangedSubviews {
+            let frame = view.alignmentRect(forFrame: view.frame)
+            #expect(frame.minX >= 20 && frame.maxX <= stack.bounds.width - 20, "\(view)")
         }
 
         var opened: [String] = []
