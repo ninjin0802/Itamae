@@ -78,13 +78,13 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
     let window: NSWindow
     var opened: [URL] = []
 
-    init() {
+    init(windowClass: NSWindow.Type = NSWindow.self) {
         preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
         weak var this: Screen?
         model = AppModel(directory: folder, transport: transport, preferences: preferences, version: "0.1.0",
                          now: { this?.now ?? Date() })
         controller = PostsViewController(model: model, preferences: preferences)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
+        window = windowClass.init(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled],
                           backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller

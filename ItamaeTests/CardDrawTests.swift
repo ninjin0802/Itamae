@@ -5,8 +5,8 @@ import Testing
 
 /// 画面の外に置いて、描画と画面の配置が実際に回るウインドウで確かめる
 @MainActor @Suite struct CardDrawTests {
-    func shown() -> Screen {
-        let s = Screen()
+    func shown(windowClass: NSWindow.Type = NSWindow.self) -> Screen {
+        let s = Screen(windowClass: windowClass)
         s.window.styleMask = [.borderless]
         s.window.setFrame(NSRect(x: -30000, y: -30000, width: 640, height: 800), display: false)
         s.window.appearance = NSAppearance(named: .aqua)

@@ -304,6 +304,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
+    /// 最後に戻した基準と、戻した先の位置
+    private var restored: (anchor: Anchor, y: CGFloat)?
     /// 画面に出ている文字の配置から取ったカード。表示の順に並ぶ
     private(set) var cards: [Card] = []
 
@@ -1172,12 +1174,18 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         // 画面の上へ続くレスは見出しの配置が捨てられていることがあるので、配置し直して画面の行からの距離で測る
         layout.ensureLayout(for: whole)
         guard let top = headTop(number), let now = lineTop(at) else { return nil }
-        return (number, gap + top - now)
+        // 画素へ丸めた後の距離を測り直すと切り替えのたびに積み重なるので、動いていなければ戻したときの距離を使う
+        let distance = gap + top - now
+        if let restored, restored.y == y, restored.anchor.number == number, abs(restored.anchor.gap - distance) < 1 {
+            return restored.anchor
+        }
+        return (number, distance)
     }
 
     private func restore(_ anchor: Anchor?) {
         guard let anchor, ranges[anchor.number] != nil else { return }
         move { [self] in headTop(anchor.number).map { $0 - anchor.gap } }
+        restored = (anchor, clip.bounds.minY)
     }
 
     // MARK: - カード

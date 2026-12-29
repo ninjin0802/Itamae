@@ -47,8 +47,9 @@ private let downArrow = String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)
 extension ToolbarTests {
     @Test func 仕様のコマンドキーはすべてメニューにあり重ならない() throws {
         let m = Main(); defer { m.clean() }
+        // AppKit は音声入力と絵文字の隠れた控えを足す。隠れた項目はキーに反応しないので数えない
         let items = try #require(NSApp.mainMenu).items.flatMap { $0.submenu?.items ?? [] }
-        print("メニュー: " + items.map { "\($0.menu?.title ?? "?")/\($0.title)|\($0.action.map { "\($0)" } ?? "-")|\($0.keyEquivalent)|\($0.isHidden)" }.joined(separator: " ; "))
+            .filter { !$0.isHidden || $0.allowsKeyEquivalentWhenHidden }
         let keys = items.filter { !$0.keyEquivalent.isEmpty }.map { item in
             var flags = item.keyEquivalentModifierMask
             if item.keyEquivalent != item.keyEquivalent.lowercased() { flags.insert(.shift) }

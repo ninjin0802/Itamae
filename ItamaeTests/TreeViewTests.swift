@@ -172,8 +172,10 @@ private func treeBody(_ number: Int) -> String {
 
 extension CardDrawTests {
     // 画面の上へ続くレスは見出しの配置が捨てられるので、実際に描画が回るウインドウで確かめる
-    @Test func 画面の上へ続くレスを読んでいて切り替えても位置を保つ() async throws {
-        let s = shown(); defer { s.window.orderOut(nil); s.clean() }
+    @Test(arguments: [false, true]) func 画面の上へ続くレスを読んでいて切り替えても位置を保つ(isStandard: Bool) async throws {
+        // 等倍の画面では丸めの幅が 1 pt になる
+        let s = shown(windowClass: isStandard ? StandardWindow.self : NSWindow.self)
+        defer { s.window.orderOut(nil); s.clean() }
         let long = String(repeating: "長い本文を折り返させて、画面より高いレスにします。", count: 30)
         await s.transport.set(datURL(viewA), dat(1002) { n in
             n == 26 ? long : n > 30 && n % 5 == 0 ? "&gt;&gt;\(n * 13 % (n - 1) + 1) 返信" : "本文\(n)"
@@ -189,11 +191,16 @@ extension CardDrawTests {
         }
         let opened = bottom()
         #expect(opened > 0 && opened < s.height / 2, "\(opened)")
-        for showsTree in [true, false] {
+        // 何度も往復して、ずれが積み重ならないことを見る
+        for showsTree in Array(repeating: [true, false], count: 5).joined() {
             s.preferences.showsTree = showsTree
             try await s.wait { s.string.contains("ここから新着") != showsTree }
             try await settle(s)
             #expect(abs(bottom() - opened) < 1, "ツリー \(showsTree): \(bottom()) != \(opened)")
         }
     }
+}
+
+private final class StandardWindow: NSWindow {
+    override var backingScaleFactor: CGFloat { 1 }
 }
