@@ -7,6 +7,7 @@ import Observation
     enum LineSpacing: String, CaseIterable { case narrow, standard, wide }
     private enum Key: String, CaseIterable {
         case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, showsTree
+        case autoRefresh, autoScroll
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
@@ -27,6 +28,8 @@ import Observation
     var threadSort: ThreadSort { didSet { save(threadSort.rawValue, .threadSort) } }
 
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
+    var autoRefresh: Bool { didSet { save(autoRefresh, .autoRefresh) } }
+    var autoScroll: Bool { didSet { save(autoScroll, .autoScroll) } }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -41,6 +44,8 @@ import Observation
         compactRows = defaults.bool(forKey: Key.compactRows.rawValue)
         threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
+        autoRefresh = defaults.bool(forKey: Key.autoRefresh.rawValue)
+        autoScroll = defaults.bool(forKey: Key.autoScroll.rawValue)
     }
 
     func reset() {
@@ -54,6 +59,8 @@ import Observation
         compactRows = initial.compactRows
         threadSort = initial.threadSort
         showsTree = initial.showsTree
+        autoRefresh = initial.autoRefresh
+        autoScroll = initial.autoScroll
     }
 
     private static func clamped(_ size: Double) -> Double {

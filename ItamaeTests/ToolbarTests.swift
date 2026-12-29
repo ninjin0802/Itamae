@@ -25,6 +25,11 @@ import Testing
         try #require(controller.window?.toolbar?.items.first { $0.itemIdentifier.rawValue == identifier })
     }
 
+    func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+
     func clean() {
         controller.window?.contentViewController = nil
         model.flush()
@@ -68,5 +73,38 @@ import Testing
         #expect(menu.items.map { $0.submenu?.title } == ["いたまえ", "ファイル", "編集", "表示", "ウインドウ"])
         let view = try #require(menu.items[3].submenu?.items.first)
         #expect(view.title == "ツリーで表示" && view.keyEquivalent == "T" && view.keyEquivalentModifierMask == .command)
+    }
+
+    @Test func 自動更新と自動スクロールはボタンとメニューで切り替える() async throws {
+        let m = Main(); defer { m.clean() }
+        let refresh = try #require(try m.item("autoRefresh").view as? NSButton)
+        let follow = try #require(try m.item("autoScroll").view as? NSButton)
+        #expect(refresh.accessibilityLabel() == "自動更新" && follow.accessibilityLabel() == "自動スクロール")
+        #expect(refresh.state == .off && follow.state == .off && follow.isEnabled)
+        refresh.performClick(nil)
+        follow.performClick(nil)
+        #expect(m.preferences.autoRefresh && m.preferences.autoScroll)
+        #expect(refresh.state == .on && follow.state == .on)
+
+        let items = try #require(NSApp.mainMenu?.item(withTitle: "表示")?.submenu)
+        for (title, key) in [("自動更新", "R"), ("自動スクロール", "L")] {
+            let entry = try #require(items.item(withTitle: title))
+            #expect(entry.keyEquivalent == key && entry.keyEquivalentModifierMask == .command)
+        }
+        let refreshEntry = NSMenuItem(title: "", action: #selector(MainWindowController.toggleAutoRefresh(_:)), keyEquivalent: "")
+        let followEntry = NSMenuItem(title: "", action: #selector(MainWindowController.toggleAutoScroll(_:)), keyEquivalent: "")
+        #expect(m.controller.validateMenuItem(refreshEntry) && refreshEntry.state == .on)
+        #expect(m.controller.validateMenuItem(followEntry) && followEntry.state == .on)
+        m.controller.toggleAutoRefresh(nil)
+        try await m.wait { refresh.state == .off }
+
+        // ツリーでは新着が途中に入るので、自動スクロールは押せず理由を出す
+        m.preferences.showsTree = true
+        try await m.wait { !follow.isEnabled }
+        #expect(follow.toolTip?.contains("ツリー") == true && follow.accessibilityHelp()?.contains("ツリー") == true)
+        #expect(!m.controller.validateMenuItem(followEntry) && followEntry.toolTip?.contains("ツリー") == true)
+        m.preferences.showsTree = false
+        try await m.wait { follow.isEnabled }
+        #expect(follow.state == .on)
     }
 }

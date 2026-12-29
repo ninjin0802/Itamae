@@ -15,7 +15,11 @@ actor DatTransport: HTTPTransport {
     private var resnum = 0
     private var beforeReply: @MainActor @Sendable () async -> Void = {}
 
+    private var statuses: [String: Int] = [:]
+
     func set(_ url: String, _ body: String) { bodies[url] = body }
+    func setStatus(_ url: String, _ status: Int) { statuses[url] = status }
+    func remove(_ url: String) { bodies[url] = nil }
 
     func answerPost(resnum: Int, _ beforeReply: @escaping @MainActor @Sendable () async -> Void) {
         self.resnum = resnum
@@ -39,7 +43,8 @@ actor DatTransport: HTTPTransport {
             headers["X-Resnum"] = "\(resnum)"
         }
         guard let body = reply else { throw URLError(.notConnectedToInternet) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: headers)!
+        let response = HTTPURLResponse(url: request.url!, statusCode: statuses[url] ?? 200, httpVersion: nil,
+                                       headerFields: headers)!
         return (body.data(using: .shiftJIS)!, response)
     }
 }

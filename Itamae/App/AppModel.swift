@@ -14,6 +14,8 @@ struct OpenThread {
     var posts: [Post]
     var firstUnread: Int?
     var isGone: Bool
+    /// 最後に増えたレスが自動更新で届いた
+    var isAutoUpdate = false
 }
 
 enum PostingState: Equatable {
@@ -61,6 +63,10 @@ enum PostingState: Equatable {
     private var state = AppState()
     private var listed: [ThreadSummary] = []
     private var loading: Set<Request> = []
+    /// 走っている取得の終わりを待つもの
+    @ObservationIgnored private var waiting: [Request: [CheckedContinuation<Void, Never>]] = [:]
+    /// 開いているスレを取りに行った結果
+    @ObservationIgnored var didFetch: (_ added: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
 
     @ObservationIgnored private(set) var saveTask: Task<Void, Never>?
     @ObservationIgnored var saveDelay = Duration.seconds(1)
@@ -206,6 +212,19 @@ enum PostingState: Equatable {
         }
     }
 
+    /// 開いているスレの続きを取る。間隔が足りなくて取らなければ、残りの秒数を返す
+    func autoRefresh() async -> TimeInterval {
+        guard let thread else { return 0 }
+        return await loadThread(thread.id, host: thread.host, openedAt: now(), manual: false, auto: true)
+    }
+
+    func autoRefreshStopped(_ error: any Error) {
+        guard let id = thread?.id else { return }
+        let message = "自動更新を止めました。" + Self.message("読み込めませんでした", error)
+        notice = message
+        failure = (message, .thread(id))
+    }
+
     func toggleFavorite(_ board: Board) {
         if let index = state.favorites.firstIndex(where: { $0.directory == board.directory }) {
             state.favorites.remove(at: index)
@@ -342,6 +361,10 @@ enum PostingState: Equatable {
     }
 
     private func reload(afterPostingTo id: ThreadID) async {
+        // 送る前から走っている取得には自分のレスが入らないことがあるので、終わるのを待つ
+        while loading.contains(.thread(id)) {
+            await withCheckedContinuation { waiting[.thread(id), default: []].append($0) }
+        }
         let wait = await gate.waitTime(for: .thread(id), now: now())
         // 時計の端数で待ち時間が残ると、更新されないまま終わる
         if wait > 0 { await sleep(.seconds(wait + 0.1)) }
@@ -430,20 +453,26 @@ enum PostingState: Equatable {
         }
     }
 
-    private func loadThread(_ id: ThreadID, host: String, openedAt: Date, manual: Bool) async {
+    @discardableResult
+    private func loadThread(_ id: ThreadID, host: String, openedAt: Date, manual: Bool,
+                            auto: Bool = false) async -> TimeInterval {
         let request = Request.thread(id)
         var isOpen: Bool { thread?.id == id }
-        guard loading.insert(request).inserted else { return }
-        defer { loading.remove(request) }
+        guard loading.insert(request).inserted else { return 0 }
+        defer {
+            loading.remove(request)
+            waiting.removeValue(forKey: request)?.forEach { $0.resume() }
+        }
         let wait = await gate.waitTime(for: request, now: now())
         guard wait == 0 else {
             if manual, isOpen { notice = Self.waitMessage(wait) }
-            return
+            return wait
         }
         let cached = (try? logs.data(for: id)).map {
             CachedDat(data: $0, lastModified: state.threads[id.storageKey]?.lastModified)
         }
         let started = searching[id]
+        var added = false
         do {
             let result = try await client.dat(host: host, id: id, cached: cached)
             await gate.recordSuccess(request, now: now())
@@ -470,18 +499,32 @@ enum PostingState: Equatable {
                     saveFailed(error)
                 }
                 remember(id, host: host, log: log, lastModified: lastModified, openedAt: openedAt)
-                if isOpen { show(log) }
+                if isOpen {
+                    added = log.posts.count > thread?.posts.count ?? 0
+                    show(log, auto: auto)
+                }
                 find(started, in: log.posts, of: id)
+            }
+            if isOpen {
+                // 自動の取得が成功したら、前の失敗の知らせは古い
+                if auto, failure?.request == request, notice == failure?.message { notice = nil }
+                didFetch(added, nil, auto)
             }
         } catch {
             await gate.recordFailure(request, now: now())
-            if isOpen { fail(request, error) }
+            if isOpen {
+                // 自動の失敗は、止めるときにだけ知らせる
+                if !auto { fail(request, error) }
+                didFetch(false, error, auto)
+            }
         }
+        return 0
     }
 
-    private func show(_ log: ThreadLog) {
+    private func show(_ log: ThreadLog, auto: Bool = false) {
         guard var open = thread else { return }
         if log.posts.count != open.posts.count {
+            open.isAutoUpdate = auto
             let next = (state.threads[open.id.storageKey]?.readUpTo ?? 0) + 1
             open.firstUnread = next <= log.posts.count ? next : nil
         }

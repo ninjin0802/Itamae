@@ -238,6 +238,27 @@ private actor Server: HTTPTransport {
         #expect(f.model.posting == .idle && f.model.thread?.id == b)
     }
 
+    @Test func 走っている取得があれば終わってから間隔を守ってもう1回だけ取る() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        f.write("本文")
+        await f.server.set(postURL, success)
+        f.now += 11
+        let url = "https://egg.5ch.io/soft/dat/\(a.key).dat"
+        await f.server.hold(url)
+        let refresh = Task { await f.model.refresh() }
+        await f.server.waitFor(url)
+        let before = await f.server.datCount
+        let post = Task { await f.model.submitDraft() }
+        while !f.model.draft(for: a).message.isEmpty { await Task.yield() }
+        #expect(f.slept.isEmpty)
+        await f.server.release(url)
+        await refresh.value
+        await post.value
+        #expect(f.slept.count == 1)
+        #expect(await f.server.datCount == before + 1)
+    }
+
     @Test func 本文が空白だけなら送らない() async {
         let f = Fixture(); defer { f.clean() }
         await f.open()
@@ -607,13 +628,17 @@ private actor Server: HTTPTransport {
         await f.server.hold(datURL(a))
         let load = Task { await f.model.refresh() }
         await f.server.waitFor(datURL(a))
-        // 更新中なので、送った後の取得は始まらない
-        await f.model.submitDraft()
+        // 送った後の取得は、走っている取得が終わってから始まる
+        let post = Task { await f.model.submitDraft() }
+        while !f.model.draft(for: a).message.isEmpty { await Task.yield() }
+        f.whileSleeping = {
+            #expect(f.model.ownPosts == [])
+            // 他人のレスは消され、自分のレスが届く
+            await f.server.set(datURL(a), self.thread(["1", "あぼーん", "本文"]))
+        }
         await f.server.release(datURL(a))
         await load.value
-        #expect(f.model.ownPosts == [])
-        // 他人のレスは消され、自分のレスが届く
-        await refresh(f, ["1", "あぼーん", "本文"])
+        await post.value
         #expect(f.model.ownPosts == [3])
     }
 

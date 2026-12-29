@@ -2,7 +2,8 @@ import AppKit
 import ItamaeCore
 import Observation
 
-final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation {
+final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation,
+    NSToolbarItemValidation {
     private enum Item {
         static let sort = NSToolbarItem.Identifier("sort")
         static let search = NSToolbarItem.Identifier("search")
@@ -10,7 +11,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         static let progress = NSToolbarItem.Identifier("progress")
         static let compose = NSToolbarItem.Identifier("compose")
         static let mode = NSToolbarItem.Identifier("mode")
+        static let autoRefresh = NSToolbarItem.Identifier("autoRefresh")
+        static let autoScroll = NSToolbarItem.Identifier("autoScroll")
     }
+
+    private static let treeReason = "ツリー表示では新着が途中に入るため、自動スクロールは使えません"
 
     private static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
 
@@ -21,6 +26,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     let threadList: ThreadListViewController
     let posts: PostsViewController
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
+    private let autoRefresh: AutoRefresh
+    private let refreshButton = NSButton()
+    private let followButton = NSButton()
     private let mode = NSToolbarItemGroup(itemIdentifier: Item.mode, titles: ["番号順", "ツリー"], selectionMode: .selectOne,
                                           labels: ["番号順", "ツリー"], target: nil, action: nil)
 
@@ -30,6 +38,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         sidebar = SidebarViewController(model: model, defaults: defaults)
         threadList = ThreadListViewController(model: model, preferences: preferences)
         posts = PostsViewController(model: model, preferences: preferences)
+        autoRefresh = AutoRefresh(model: model, preferences: preferences, now: { Date() })
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 170
@@ -53,6 +62,34 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         split.splitView.autosaveName = "MainSplit"
         window.setFrameAutosaveName("Main")
         super.init(window: window)
+
+        window.delegate = self
+        autoRefresh.isWindowVisible = { [weak window] in window?.occlusionState.contains(.visible) == true }
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(screensDidSleep),
+                              name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(screensDidWake),
+                              name: NSWorkspace.screensDidWakeNotification, object: nil)
+
+        for (button, symbol, label, action) in [
+            (refreshButton, "arrow.triangle.2.circlepath", "自動更新", #selector(toggleAutoRefresh(_:))),
+            (followButton, "arrow.down.to.line", "自動スクロール", #selector(toggleAutoScroll(_:))),
+        ] {
+            button.setButtonType(.pushOnPushOff)
+            button.bezelStyle = .toolbar
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.imagePosition = .imageOnly
+            button.setAccessibilityLabel(label)
+            button.target = self
+            button.action = action
+        }
+        updateToggles()
+        Task { [weak self, preferences] in
+            for await _ in Observations({ [preferences.autoRefresh, preferences.autoScroll, preferences.showsTree] }) {
+                guard let self else { return }
+                updateToggles()
+            }
+        }
 
         mode.label = "表示の順"
         mode.target = self
@@ -99,10 +136,19 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         }
     }
 
+    // MARK: - 見えているか
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { autoRefresh.schedule() }
+
+    @objc private func screensDidSleep() { autoRefresh.screensAsleep = true }
+
+    @objc private func screensDidWake() { autoRefresh.screensAsleep = false }
+
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.mode, Item.compose]
+        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.autoRefresh, Item.autoScroll,
+         Item.mode, Item.compose]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -139,6 +185,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
             return progress
         case Item.mode:
             return mode
+        case Item.autoRefresh, Item.autoScroll:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            let button = identifier == Item.autoRefresh ? refreshButton : followButton
+            item.label = button.accessibilityLabel() ?? ""
+            item.view = button
+            return item
         case Item.compose:
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "書き込む"
@@ -176,6 +228,29 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         preferences.showsTree.toggle()
     }
 
+    @objc func toggleAutoRefresh(_ sender: Any?) {
+        preferences.autoRefresh.toggle()
+        updateToggles()
+    }
+
+    @objc func toggleAutoScroll(_ sender: Any?) {
+        preferences.autoScroll.toggle()
+        updateToggles()
+    }
+
+    // オンは押し込んだ形と強調の色の両方で見せる
+    private func updateToggles() {
+        for (button, isOn) in [(refreshButton, preferences.autoRefresh), (followButton, preferences.autoScroll)] {
+            button.state = isOn ? .on : .off
+            button.contentTintColor = isOn ? .controlAccentColor : nil
+        }
+        followButton.isEnabled = !preferences.showsTree
+        let reason = preferences.showsTree ? Self.treeReason : nil
+        refreshButton.toolTip = "自動更新（⇧⌘R）"
+        followButton.toolTip = reason ?? "自動スクロール（⇧⌘L）"
+        followButton.setAccessibilityHelp(reason)
+    }
+
     @objc func openCompose(_ sender: Any?) {
         posts.openCompose()
     }
@@ -195,6 +270,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
         if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }
+        if item.action == #selector(toggleAutoRefresh(_:)) { item.state = preferences.autoRefresh ? .on : .off }
+        if item.action == #selector(toggleAutoScroll(_:)) {
+            item.state = preferences.autoScroll ? .on : .off
+            item.toolTip = preferences.showsTree ? Self.treeReason : nil
+            return !preferences.showsTree
+        }
         if item.action == #selector(submitPost(_:)) {
             return posts.isComposeOpen && window?.attachedSheet == nil && posts.composer.canSend
         }

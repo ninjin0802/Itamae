@@ -50,6 +50,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let firstUnread: Int?
         let style: PostStyle
         let showsTree: Bool
+        let isAutoUpdate: Bool
         let mine: Set<Int>
     }
 
@@ -76,6 +77,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private var scrollToBottom, scrollToComposer: NSLayoutConstraint!
     private(set) var popover: PostPopover?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var animate: (NSScrollView, CGFloat) -> Void = { scroll, y in
+        NSAnimationContext.runAnimationGroup { _ in
+            scroll.contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
+        } completionHandler: {
+            MainActor.assumeIsolated { scroll.reflectScrolledClipView(scroll.contentView) }
+        }
+    }
+    /// ツリーで文字を選んでいる間に届き、組み直しを待っている内容
+    private var held: State?
 
     private var shownID: ThreadID?
     private var posts: [Post] = []
@@ -228,7 +239,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
                                        lineSpacing: preferences.lineSpacing),
-                      showsTree: preferences.showsTree, mine: model.ownPosts)
+                      showsTree: preferences.showsTree,
+                      isAutoUpdate: model.thread?.isAutoUpdate ?? false, mine: model.ownPosts)
             }) {
                 guard let self else { return }
                 notice.stringValue = state.notice ?? ""
@@ -301,6 +313,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             shownID = state.id
             readTask?.cancel()
             closePopover()
+            held = nil
             posts = []
             mine = []
             ranges = [:]
@@ -321,6 +334,13 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                 || state.mine != mine
         else { return }
 
+        // ツリーは全体を組み直すので、選んでいる間に自動で届いた分は後にする
+        if state.isAutoUpdate, isTree, state.showsTree, state.style == style, state.posts.count > posts.count,
+           text.selectedRange().length > 0 {
+            held = state
+            return
+        }
+        held = nil
         let isFirst = posts.isEmpty
         // ツリーは途中に入るので、末尾に足すだけでは済まない
         let isAppend = !isFirst && !isTree && !state.showsTree && state.style == style
@@ -330,6 +350,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let isUnmoved = openedAt.map { abs($0 - clip.bounds.minY) < 1 } ?? false
         let anchor = isFirst ? nil : topPost()
         let added = state.posts.count != posts.count
+        // ポップアップは下で閉じるので、その前に調べる
+        let follows = preferences.autoScroll && !isFirst && !isTree && !state.showsTree
+            && state.posts.count > posts.count && isReadingEnd
         closePopover()
         style = state.style
         isTree = state.showsTree
@@ -361,8 +384,30 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             openedAt = nil
         } else {
             restore(anchor)
+            if follows { scrollToEnd() }
         }
         scheduleRead()
+    }
+
+    /// 末尾を見ていて、選択もポップアップも入力もしていない
+    private var isReadingEnd: Bool {
+        let isTyping = (view.window?.firstResponder as? NSView)?.isDescendant(of: composer.view) == true
+        return clip.bounds.maxY >= text.frame.height - Self.inset.height
+            && text.selectedRange().length == 0 && popover == nil && !(isComposeOpen && isTyping)
+    }
+
+    private func scrollToEnd() {
+        let y = max(0, text.frame.height - clip.bounds.height)
+        if reducesMotion() { scrollTo(y) } else { animate(scroll, y) }
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard held != nil, text.selectedRange().length == 0 else { return }
+        // 選択の通知の中では本文を入れ替えない
+        Task {
+            guard let held, text.selectedRange().length == 0 else { return }
+            show(held)
+        }
     }
 
     private var indentLimit: CGFloat {
@@ -444,7 +489,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // sizeToFit は内容が増えても高さが追いつかないことがある
     @objc private func fitHeight() {
-        let height = layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2
+        // 半端な高さは後で画素に合わせて直され、そのたびに読んでいた位置がずれる
+        let height = ceil(layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2)
         text.setFrameSize(NSSize(width: text.frame.width, height: max(height, clip.bounds.height)))
     }
 
