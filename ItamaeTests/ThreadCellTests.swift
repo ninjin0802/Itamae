@@ -121,6 +121,42 @@ private actor ListTransport: HTTPTransport {
         try await wait { sidebar.outline.selectedRow == 1 }
     }
 
+    @Test func お気に入りを変えてもサイドバーのスクロール位置を保つ() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let suite = "ItamaeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set(["category/c"], forKey: "expandedCategories")
+        let model = AppModel(directory: folder, transport: ListTransport(), preferences: Preferences(defaults: defaults),
+                             version: "0.1.0", now: { Date() })
+        defer {
+            model.flush()
+            try? FileManager.default.removeItem(at: folder)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let sidebar = SidebarViewController(model: model, defaults: defaults)
+        sidebar.loadViewIfNeeded()
+        sidebar.view.frame = NSRect(x: 0, y: 0, width: 190, height: 80)
+        await model.start()
+        try await wait { sidebar.outline.numberOfRows == 7 }
+        sidebar.view.layoutSubtreeIfNeeded()
+        let clip = try #require(sidebar.outline.enclosingScrollView?.contentView)
+        clip.scroll(to: NSPoint(x: 0, y: 60))
+        let y = clip.bounds.minY
+        #expect(y > 0)
+
+        for rows in [7, 7] {
+            model.toggleFavorite(board)
+            let wanted = model.favorites.isEmpty ? "お気に入りに追加" : "お気に入りから外す"
+            try await wait {
+                let menu = NSMenu()
+                sidebar.fill(menu, row: 6)
+                return sidebar.outline.numberOfRows == rows && (model.favorites.isEmpty || !menu.items.isEmpty)
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(clip.bounds.minY == y, "\(wanted)")
+        }
+    }
+
     @Test func キーで選んでいる間は開かず止まってから最後の行だけを開く() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let suite = "ItamaeTests.\(UUID().uuidString)"

@@ -23,7 +23,9 @@ public enum PostBody {
         var body = rawBody.unicodeScalars[...]
         if body.first == " " { body.removeFirst() }
         if body.last == " " { body.removeLast() }
-        return HTMLText.plain(String(body))
+        // dat は改行の前後にも空白を1つずつ付ける。2つ目以降は AA の字下げなので残す
+        let lines = String(body).replacing(/\ ?<br\s*\/?>\ ?/.ignoresCase().matchingSemantics(.unicodeScalar), with: "\n")
+        return HTMLText.plain(lines)
     }
 
     public static func parse(_ rawBody: String) -> [PostSegment] {

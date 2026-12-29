@@ -82,11 +82,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         defer { isSyncing = false }
         if state.favorites != shown?.favorites || state.categories != shown?.categories {
             roots = Self.nodes(state)
+            let clip = outline.enclosingScrollView?.contentView
+            let origin = clip?.bounds.origin
             outline.reloadData()
             let expanded = Set(defaults.stringArray(forKey: Self.expandedKey) ?? [])
             for section in roots {
                 outline.expandItem(section)
                 for child in section.children where expanded.contains(child.id) { outline.expandItem(child) }
+            }
+            // 作り直すと先頭へ戻るので、元の位置に戻す
+            if let clip, let origin {
+                clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+                outline.enclosingScrollView?.reflectScrolledClipView(clip)
             }
         }
         shown = state

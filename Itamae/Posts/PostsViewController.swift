@@ -49,6 +49,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let notice = NSTextField(labelWithString: "")
     let retryButton = NSButton()
     private let separator = NSBox()
+    let titleLine = NSBox()
     private let threadTitle = NSTextField(wrappingLabelWithString: "")
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
     let text = NSTextView(usingTextLayoutManager: true)
@@ -100,6 +101,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         noticeBar.setViews([notice, retryButton, close], in: .leading)
         noticeBar.edgeInsets = NSEdgeInsets(top: 4, left: 28, bottom: 4, right: 12)
         separator.boxType = .separator
+        titleLine.boxType = .separator
         threadTitle.font = .systemFont(ofSize: 14, weight: .semibold)
 
         makeTextView()
@@ -114,7 +116,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         header.orientation = .vertical
         header.spacing = 0
         view = NSView()
-        for child in [background, header, threadTitle, scroll, placeholder] {
+        for child in [background, header, threadTitle, titleLine, scroll, placeholder] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -130,7 +132,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             threadTitle.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 13),
             threadTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.inset.width),
             threadTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.inset.width),
-            scroll.topAnchor.constraint(equalTo: threadTitle.bottomAnchor, constant: 6),
+            titleLine.topAnchor.constraint(equalTo: threadTitle.bottomAnchor, constant: 10),
+            titleLine.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            titleLine.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: titleLine.bottomAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -189,6 +194,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                 retryButton.isHidden = !state.canRetry
                 threadTitle.stringValue = state.title
                 placeholder.isHidden = state.id != nil
+                titleLine.isHidden = state.id == nil
                 scroll.isHidden = state.id == nil
                 view.layoutSubtreeIfNeeded()
                 show(state)
@@ -241,7 +247,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
         let isFirst = posts.isEmpty
         let isAppend = !isFirst && state.style == style && state.posts.starts(with: posts)
-        let isUnmoved = openedAt == clip.bounds.minY
+        // 末尾では高さの端数で位置がわずかにずれる
+        let isUnmoved = openedAt.map { abs($0 - clip.bounds.minY) < 1 } ?? false
         let anchor = isFirst ? nil : topPost()
         let added = state.posts.count != posts.count
         // 線は、開いた時点か増えた時点の位置から動かさない
@@ -266,7 +273,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         finishLayout()
 
         if isFirst {
-            scrollTo(divider == nil ? 0 : dividerTop())
+            // 新着がないのは全部読んだスレだけなので、末尾から見せる
+            scrollTo(divider != nil ? dividerTop() : state.firstUnread == nil ? .greatestFiniteMagnitude : 0)
             openedAt = clip.bounds.minY
         } else if isUnmoved, added, divider != nil {
             scrollTo(dividerTop())

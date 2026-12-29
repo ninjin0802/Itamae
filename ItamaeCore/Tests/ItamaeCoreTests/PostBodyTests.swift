@@ -5,12 +5,18 @@ import ItamaeCore
 private func url(_ s: String) -> URL { URL(string: s)! }
 
 @Test func アンカーと改行() {
-    let expected: [PostSegment] = [.anchor(1...1, label: ">>1"), .text(" \n 乙")]
+    let expected: [PostSegment] = [.anchor(1...1, label: ">>1"), .text("\n乙")]
     #expect(PostBody.parse(#"<a href="../test/read.cgi/software/1/1">&gt;&gt;1</a> <br> 乙"#) == expected)
     // dat の本文は前後に空白が1つずつ付く
     #expect(PostBody.parse(" &gt;&gt;1 <br> 乙 ") == expected)
-    #expect(PostBody.plainText("  一 <br> 二  ") == " 一 \n 二 ")
+    #expect(PostBody.plainText("  一 <br> 二  ") == " 一\n二 ")
     #expect(PostBody.plainText(" ") == "")
+}
+
+@Test func 改行の前後の半角空白は1つずつだけ除く() {
+    // AA の字下げは残す
+    #expect(PostBody.plainText(" 一  <br>  　二 <br>  <br> ﾞ三 ") == "一 \n 　二\n\nﾞ三")
+    #expect(PostBody.plainText("一<br>二<BR />三") == "一\n二\n三")
 }
 
 @Test func アンカーの範囲() {

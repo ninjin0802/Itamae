@@ -13,7 +13,7 @@ private let style = PostStyle(fontName: nil, fontSize: 15, lineSpacing: .standar
     @Test func 見出し行は小さく薄く本文は設定の字体と行間() throws {
         let rendered = PostRenderer.render([post(1, "本文 <br> 2行目")], style: PostStyle(fontName: "Menlo-Regular", fontSize: 20,
                                                                                     lineSpacing: .wide))
-        #expect(rendered.text.string == "1　名無しさん　2026/12/29(火) 20:14:02.12　ID:xxxx\n本文 \n 2行目\n")
+        #expect(rendered.text.string == "1　名無しさん　2026/12/29(火) 20:14:02.12　ID:xxxx\n本文\n2行目\n")
         let head = rendered.text.attributes(at: 2, effectiveRange: nil)
         #expect((head[.font] as? NSFont)?.pointSize == 16)
         #expect(head[.foregroundColor] as? NSColor == .secondaryLabelColor)

@@ -131,6 +131,31 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
         #expect(s.controller.divider == 21)
     }
 
+    @Test func 全部読んだスレを開き直すと末尾から見せる() async throws {
+        let s = Screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewA), dat(40))
+        await s.transport.set(datURL(viewB), dat(2))
+        try await s.open(viewA, count: 40)
+        s.model.markRead(upTo: 40)
+        try await s.open(viewB, count: 2)
+        try await s.open(viewA, count: 40)
+        #expect(s.controller.divider == nil)
+        #expect(abs(s.y - (s.controller.text.frame.height - s.height)) < 1 && s.y > 0)
+    }
+
+    @Test func 題名の下に区切り線を入れる() async throws {
+        let s = Screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewA), dat(2))
+        try await s.wait { s.controller.titleLine.isHidden }
+        try await s.open(viewA, count: 2)
+        s.controller.view.layoutSubtreeIfNeeded()
+        let line = s.controller.titleLine
+        #expect(!line.isHidden && line.boxType == .separator)
+        // 座標は下が原点
+        // 区切り線の frame は線の前後に余白を含むので、中心で比べる
+        #expect(line.frame.midY >= s.controller.scroll.frame.maxY)
+    }
+
     @Test func 更新で増えた分は末尾に足し読んでいた位置を動かさない() async throws {
         let s = Screen(); defer { s.clean() }
         await s.transport.set(datURL(viewA), dat(30))
