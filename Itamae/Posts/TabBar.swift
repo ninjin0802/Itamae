@@ -34,6 +34,8 @@ final class TabItem: NSView {
             mark.textColor = .secondaryLabelColor
             views.insert(mark, at: 1)
         }
+        // 広がるのは題名だけ。同じ強さだと×や印が広がって、×が真ん中に出ることがある
+        views.dropFirst().forEach { $0.setContentHuggingPriority(.required, for: .horizontal) }
         let stack = NSStackView(views: views)
         stack.spacing = 4
         // 題名を広げて、×を右端に置く
