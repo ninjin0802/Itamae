@@ -395,7 +395,7 @@ import Testing
         try await layout()
     }
 
-    @Test func 選択や入力の間はオンのまま待ち次の新着で追いつく() async throws {
+    @Test func 選択の間はオンのまま待ち次の新着で追いつき入力の間は待たない() async throws {
         let (s, moved) = try await screen(); defer { s.clean() }
         var count = 30
         func arrives(moves: Bool, following: Bool = true) async throws {
@@ -414,7 +414,8 @@ import Testing
         s.controller.openCompose()
         s.controller.view.layoutSubtreeIfNeeded()
         s.controller.composer.body.insertText("書きかけ", replacementRange: NSRange(location: 0, length: 0))
-        try await arrives(moves: false)
+        s.controller.view.layoutSubtreeIfNeeded()
+        try await arrives(moves: true)
         s.controller.closeCompose()
         s.controller.view.layoutSubtreeIfNeeded()
         try await arrives(moves: true)

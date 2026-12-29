@@ -542,12 +542,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         scheduleRead()
     }
 
-    /// 選択、ポップアップ、入力の間は、追いかける動きを待つ
+    /// 選択とポップアップの間は、追いかける動きを待つ
     private var isBusy: Bool {
-        // 送信に成功した後は本文が空でフォーカスだけ残るので、自分のレスには付いていく
-        let isTyping = (view.window?.firstResponder as? NSView)?.isDescendant(of: composer.view) == true
-            && (!composer.body.string.isEmpty || composer.isComposing)
-        return text.selectedRange().length > 0 || popover != nil || (isComposeOpen && isTyping)
+        text.selectedRange().length > 0 || popover != nil
     }
 
     func follow() {

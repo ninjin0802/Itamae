@@ -387,6 +387,26 @@ private actor Server: HTTPTransport {
 
     private func lines(_ count: Int) -> String { Array(repeating: "本文", count: count).joined(separator: "\n") }
 
+    // 変換中の文字は `textDidChange` が届かない
+    @Test func 案内文は変換中の1文字目で消えて消すと戻る() async throws {
+        let c = Column(); defer { c.clean() }
+        try await c.open()
+        c.type("")
+        let none = NSRange(location: NSNotFound, length: 0)
+        #expect(!c.composer.placeholder.isHidden)
+        c.composer.body.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        #expect(c.composer.placeholder.isHidden && c.composer.body.hasMarkedText())
+        c.composer.body.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
+        #expect(!c.composer.placeholder.isHidden)
+
+        // 確定する前でも、折り返した分だけ欄が伸びる
+        let one = bodyHeight(c)
+        let long = String(repeating: "あ", count: 200)
+        c.composer.body.setMarkedText(long, selectedRange: NSRange(location: 200, length: 0), replacementRange: none)
+        try await layout(c)
+        #expect(bodyHeight(c) > one + 10)
+    }
+
     @Test func 本文は内容に合わせて8行まで伸びて消すと戻る() async throws {
         let c = Column(); defer { c.clean() }
         try await c.open()

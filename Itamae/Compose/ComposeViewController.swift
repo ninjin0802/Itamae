@@ -19,7 +19,7 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
     let mailField = NSTextField()
     let sendButton = NSButton()
     private let spinner = NSProgressIndicator()
-    private let placeholder = NSTextField(labelWithString: "本文を入力")
+    let placeholder = NSTextField(labelWithString: "本文を入力")
     private var bodyHeight, statusHeight: NSLayoutConstraint!
     private let bodyScroll = NSTextView.scrollableTextView()
     let statusScroll = NSTextView.scrollableTextView()
@@ -69,6 +69,8 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
         bodyScroll.autohidesScrollers = true
         body.drawsBackground = false
         body.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(bodyEdited),
+                                               name: NSTextStorage.didProcessEditingNotification, object: body.textStorage)
         body.font = .systemFont(ofSize: 13)
         body.textContainerInset = NSSize(width: 0, height: 6)
         body.isRichText = false
@@ -172,7 +174,6 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
 
     /// 本文と状況の欄の高さを内容に合わせる。本文は8行まで、状況は 64 pt まで
     private func fit() {
-        placeholder.isHidden = !body.string.isEmpty
         let inset = body.textContainerInset.height * 2
         let text = max(height(of: body, lines: 8), ceil(NSLayoutManager().defaultLineHeight(for: body.font!)))
         if bodyHeight.constant != text + inset {
@@ -263,6 +264,13 @@ final class ComposeViewController: NSViewController, NSTextViewDelegate, NSTextF
             field.stringValue = value
         }
         if !isBusy(body), body.string != draft.message { body.string = draft.message }
+    }
+
+    // 変換中の文字は `textDidChange` が届かないので、文字の入れ物の変化で見る
+    @objc private func bodyEdited() {
+        placeholder.isHidden = body.textStorage?.length != 0
+        // 変化の通知の中では配置を調べない
+        Task { fit() }
     }
 
     func textDidChange(_ notification: Notification) {
