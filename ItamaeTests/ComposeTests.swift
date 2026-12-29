@@ -656,6 +656,7 @@ private actor Server: HTTPTransport {
         c.f.now += 11
         await c.f.model.refresh()
         try await c.wait { c.composer.status.string == "このスレは過去ログになったため、書き込めません" }
+        try await c.wait { c.posts.threadTitle.stringValue.hasSuffix("［過去ログ］") }
         #expect(!c.composer.canSend && !c.composer.sendButton.isEnabled)
         #expect(c.composer.sendButton.accessibilityHelp() == "このスレは過去ログになったため、書き込めません")
         await c.f.model.submitDraft()

@@ -121,6 +121,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let canRetry, isLoading: Bool
         let id: ThreadID?
         let title: String
+        let mark: String?
         let posts: [Post]
         let firstUnread: Int?
         let style: PostStyle
@@ -149,7 +150,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     let retryButton = NSButton()
     private let separator = NSBox()
     let titleLine = NSBox()
-    private let threadTitle = NSTextField(wrappingLabelWithString: "")
+    let threadTitle = NSTextField(wrappingLabelWithString: "")
     let placeholder = NSTextField(labelWithString: "スレを選んでください")
     let text = PostTextView(usingTextLayoutManager: true)
     let scroll: NSScrollView = PostScrollView()
@@ -352,7 +353,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         Task { [weak self, model, preferences] in
             for await state in Observations({
                 State(notice: model.notice, canRetry: model.canRetry, isLoading: model.isLoadingThread,
-                      id: model.thread?.id, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
+                      id: model.thread?.id, title: model.thread?.title ?? "",
+                      mark: model.thread.flatMap { model.mark($0.id) }, posts: model.thread?.posts ?? [],
                       firstUnread: model.thread?.firstUnread,
                       style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
                                        lineSpacing: preferences.lineSpacing, accent: preferences.accent),
@@ -366,7 +368,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
                 noticeBar.isHidden = state.notice == nil
                 separator.isHidden = state.notice == nil
                 retryButton.isHidden = !state.canRetry
-                threadTitle.stringValue = state.title
+                threadTitle.stringValue = [state.title, state.mark.map { "［\($0)］" }].compactMap(\.self).joined(separator: " ")
                 placeholder.isHidden = state.id != nil
                 titleLine.isHidden = state.id == nil
                 scroll.isHidden = state.id == nil

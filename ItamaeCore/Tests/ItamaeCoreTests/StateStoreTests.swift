@@ -162,7 +162,8 @@ func 壊れていたら控えに移す(json: String) throws {
         let json = #"{"schemaVersion":1,"favorites":[],"threads":{},"drafts":{"soft/1768580567":{"name":"","mail":"","message":"文"}}}"#
         try Data(json.utf8).write(to: folder.appending(path: "state.json"))
         var state = try store.load()
-        #expect(state.threadDrafts.isEmpty && state.drafts.count == 1)
+        #expect(state.threadDrafts.isEmpty && state.drafts.count == 1 && state.gone.isEmpty)
+        state.gone = ["soft/1768580567"]
         state.threadDrafts["soft"] = ThreadDraft(subject: "題", name: "名", mail: "sage", message: "本文")
         try store.save(state)
         #expect(try store.load() == state)
@@ -172,6 +173,13 @@ func 壊れていたら控えに移す(json: String) throws {
 @Test func 板の下書きのキーが板の名前でなければ控えに移す() throws {
     try withFolder { folder, store in
         let json = #"{"schemaVersion":1,"favorites":[],"threads":{},"drafts":{},"threadDrafts":{"../x":{"subject":"","name":"","mail":"","message":""}}}"#
+        try expectCorrupted(json, folder) { _ = try store.load() }
+    }
+}
+
+@Test func 過去ログの印のキーがスレの識別子でなければ控えに移す() throws {
+    try withFolder { folder, store in
+        let json = #"{"schemaVersion":1,"favorites":[],"threads":{},"drafts":{},"gone":["../x"]}"#
         try expectCorrupted(json, folder) { _ = try store.load() }
     }
 }

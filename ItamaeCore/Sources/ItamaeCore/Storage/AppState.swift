@@ -54,15 +54,18 @@ public struct AppState: Codable, Hashable, Sendable {
     public var drafts: [String: Draft]
     /// スレ立ての下書き。キーは板の名前
     public var threadDrafts: [String: ThreadDraft]
+    /// 過去ログになったスレの `ThreadID.storageKey`。開いた記録がないスレもある
+    public var gone: Set<String>
 
     public init(schemaVersion: Int = AppState.currentVersion, favorites: [Board] = [],
                 threads: [String: ThreadRecord] = [:], drafts: [String: Draft] = [:],
-                threadDrafts: [String: ThreadDraft] = [:]) {
+                threadDrafts: [String: ThreadDraft] = [:], gone: Set<String> = []) {
         self.schemaVersion = schemaVersion
         self.favorites = favorites
         self.threads = threads
         self.drafts = drafts
         self.threadDrafts = threadDrafts
+        self.gone = gone
     }
 
     // 保存されていた値は URL や保存先の組み立てに使うので、読むときに検査する
@@ -73,9 +76,11 @@ public struct AppState: Codable, Hashable, Sendable {
                   threads: try values.decode([String: ThreadRecord].self, forKey: .threads),
                   drafts: try values.decode([String: Draft].self, forKey: .drafts),
                   // 前の版の state.json にはない
-                  threadDrafts: try values.decodeIfPresent([String: ThreadDraft].self, forKey: .threadDrafts) ?? [:])
+                  threadDrafts: try values.decodeIfPresent([String: ThreadDraft].self, forKey: .threadDrafts) ?? [:],
+                  gone: try values.decodeIfPresent(Set<String>.self, forKey: .gone) ?? [])
         guard favorites.allSatisfy({ isAllowedHost($0.host) && isBoardDirectory($0.directory) }),
               threads.keys.allSatisfy(Self.isStorageKey), drafts.keys.allSatisfy(Self.isStorageKey),
+              gone.allSatisfy(Self.isStorageKey),
               threadDrafts.keys.allSatisfy(isBoardDirectory)
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "保存された板やスレが不正です"))

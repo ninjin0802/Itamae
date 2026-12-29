@@ -70,7 +70,8 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
                 State(selection: model.selection,
                       rows: model.threads.map {
                           ThreadRow(id: $0.id, title: $0.title, count: $0.count, momentum: model.momentum($0),
-                                    unread: model.unread($0) ?? 0)
+                                    unread: model.unread($0) ?? 0,
+                                    mark: model.selection == .saved ? model.mark($0.id) : nil)
                       },
                       openID: model.thread?.id, compact: preferences.compactRows, isLoading: model.isLoading,
                       isFiltering: !model.filter.isEmpty, accent: preferences.accent)

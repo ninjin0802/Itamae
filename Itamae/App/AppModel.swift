@@ -88,7 +88,8 @@ enum PostingState: Equatable {
     @ObservationIgnored var saveDelay = Duration.seconds(1)
     @ObservationIgnored private var unsaved = false
     @ObservationIgnored private var canSave = true
-    @ObservationIgnored private var gone: Set<ThreadID> = []
+    /// この起動で取り直した板のスレ一覧にあった番号
+    private var boardLists: [String: (at: Date, keys: Set<String>)] = [:]
 
     private let directory: URL
     private let client: FiveChClient
@@ -196,7 +197,7 @@ enum PostingState: Equatable {
             }
             let record = state.threads[id.storageKey]
             thread = OpenThread(id: id, host: host, title: record?.title ?? "", posts: [], firstUnread: nil,
-                                isGone: gone.contains(id))
+                                isGone: isGone(id))
             if record != nil {
                 state.threads[id.storageKey]?.openedAt = openedAt
                 state.threads[id.storageKey]?.host = host
@@ -280,6 +281,16 @@ enum PostingState: Equatable {
     var ownPosts: Set<Int> { thread.flatMap { state.threads[$0.id.storageKey]?.mine } ?? [] }
 
     func unread(_ summary: ThreadSummary) -> Int? { state.unread(summary) }
+
+    func isGone(_ id: ThreadID) -> Bool { state.gone.contains(id.storageKey) }
+
+    /// 題名や一覧に添える印
+    func mark(_ id: ThreadID) -> String? {
+        if isGone(id) { return "過去ログ" }
+        // 一覧を取った後に立ったスレは、なくて当たり前
+        guard let list = boardLists[id.board], !list.keys.contains(id.key), id.createdAt < list.at else { return nil }
+        return "一覧にありません"
+    }
 
     func momentum(_ summary: ThreadSummary) -> Int { Int(summary.momentum(now: now()).rounded()) }
 
@@ -586,6 +597,7 @@ enum PostingState: Equatable {
             guard !threads.isEmpty else { throw FetchError.invalidContent }
             await gate.recordSuccess(request, now: now())
             saveCache(data, "\(board.directory)/subject.txt")
+            boardLists[board.directory] = (now(), Set(threads.map(\.id.key)))
             if isSelected { listed = threads }
         } catch {
             await gate.recordFailure(request, now: now())
@@ -616,6 +628,14 @@ enum PostingState: Equatable {
         do {
             let result = try await client.dat(host: host, id: id, cached: cached)
             await gate.recordSuccess(request, now: now())
+            // 取れたのだから、過去ログではなかった
+            if result != .gone, state.gone.remove(id.storageKey) != nil {
+                changed()
+                if isOpen {
+                    thread?.isGone = false
+                    if notice == Self.goneNotice { notice = nil }
+                }
+            }
             switch result {
             case .unchanged:
                 // 送信中の取得で自分のレスが届いていると、送った後の取得は変化なしになる
@@ -623,10 +643,10 @@ enum PostingState: Equatable {
                     find(started, in: await Self.parse(data).posts, of: id)
                 }
             case .gone:
-                gone.insert(id)
+                if state.gone.insert(id.storageKey).inserted { changed() }
                 if isOpen {
                     thread?.isGone = true
-                    notice = "このスレは過去ログになりました"
+                    notice = Self.goneNotice
                 }
             case .updated(let dat):
                 let log = await Self.parse(dat.data)
@@ -727,6 +747,8 @@ enum PostingState: Equatable {
     }
 
     // MARK: - 知らせる文
+
+    private static let goneNotice = "このスレは過去ログになりました"
 
     private func fail(_ request: Request, _ error: any Error) {
         let message = Self.message("読み込めませんでした", error)
