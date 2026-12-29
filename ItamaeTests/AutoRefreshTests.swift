@@ -171,7 +171,7 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         }
         try await t.fire()
         #expect(t.isIdle && t.s.model.threads.count == 3)
-        #expect(t.s.model.notice == "自動更新を止めました。インターネットに接続できません" && t.s.model.canRetry)
+        #expect(t.s.model.notice == "スレ一覧の自動更新を止めました。インターネットに接続できません" && t.s.model.canRetry)
 
         await t.s.transport.set(listURL(soft), subjects(3))
         t.s.now += 300
@@ -199,6 +199,103 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         await s.transport.remove(datURL(viewA))
         for _ in 0..<3 { try await thread.fire() }
         #expect(thread.isIdle && !list.isIdle)
+    }
+
+    /// スレと一覧の両方が、通信が切れて止まった状態
+    private func stoppedBoth() async throws -> (Screen, thread: Timed, list: Timed) {
+        let s = Screen()
+        let thread = Timed(screen: s), list = Timed(list: true, screen: s)
+        try await list.select()
+        try await thread.open()
+        await s.transport.remove(listURL(soft))
+        await s.transport.remove(datURL(viewA))
+        for _ in 0..<3 { try await list.fire() }
+        for _ in 0..<3 { try await thread.fire() }
+        #expect(thread.isIdle && list.isIdle)
+        #expect(s.model.notice == "スレとスレ一覧の自動更新を止めました。インターネットに接続できません" && s.model.canRetry)
+        s.now += 300
+        return (s, thread, list)
+    }
+
+    private func clean(_ thread: Timed, _ list: Timed) {
+        list.visible = false
+        list.auto.schedule()
+        list.resumeAll()
+        thread.clean()
+    }
+
+    @Test func 両方止まったら再読み込みで両方を取り直して再開する() async throws {
+        let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
+        await s.transport.set(listURL(soft), subjects(3))
+        await s.transport.set(datURL(viewA), dat(3))
+        await s.model.retry()
+        try await s.wait { !thread.isIdle && !list.isIdle }
+        #expect(s.model.notice == nil)
+    }
+
+    @Test(arguments: [true, false]) func 片方だけ成功したらもう片方の知らせを残す(listWorks: Bool) async throws {
+        let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
+        if listWorks {
+            await s.transport.set(listURL(soft), subjects(3))
+        } else {
+            await s.transport.set(datURL(viewA), dat(3))
+        }
+        await s.model.retry()
+        try await s.wait { listWorks ? !list.isIdle : !thread.isIdle }
+        #expect(listWorks ? thread.isIdle : list.isIdle)
+        let left = "\(listWorks ? "スレ" : "スレ一覧")の自動更新を止めました。インターネットに接続できません"
+        #expect(s.model.notice == left && s.model.canRetry)
+        // 成功した方を手動で更新しても、残りの知らせは消えない
+        s.now += 11
+        await s.model.refresh(list: listWorks)
+        #expect(s.model.notice == left)
+        s.model.dismissNotice()
+        #expect(s.model.notice == nil)
+    }
+
+    @Test func スレや板を切り替えたら前の相手の知らせを外す() async throws {
+        let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
+        await s.transport.set(datURL(viewB), dat(2))
+        await s.model.open(viewB, host: host)
+        #expect(s.model.notice == "スレ一覧の自動更新を止めました。インターネットに接続できません")
+        await s.transport.set(listURL(news), subjects(2))
+        await s.model.select(.board(news))
+        #expect(s.model.notice == nil)
+    }
+
+    @Test(arguments: [true, false], [11.0, 4])
+    func 自動の取得が間隔を測る間の手動の更新を落とさない(isList: Bool, passed: Double) async throws {
+        let t = Timed(list: isList); defer { t.clean() }
+        if isList { try await t.select() } else { try await t.open() }
+        let model: AppModel = t.s.model
+        let url = isList ? listURL(soft) : datURL(viewA)
+        await t.s.transport.remove(url)
+        t.s.now += 11
+        await model.refresh(list: isList)
+        await t.s.transport.set(url, isList ? subjects(3) : dat(3))
+        t.s.now += passed
+        let before = await t.requests
+        // 自動は失敗の後 30 秒あける。手動は 10 秒
+        let auto = Task.immediate { isList ? await model.autoRefreshList() : await model.autoRefresh() }
+        await model.refresh(list: isList)
+        _ = await auto.value
+        if passed > 10 {
+            #expect(await t.requests == before + 1 && model.notice == nil)
+        } else {
+            #expect(await t.requests == before && model.notice == "あと 6 秒で更新できます")
+        }
+        #expect(!model.isLoading)
+    }
+
+    @Test func 自動の取得が間隔を測る間に板を選んだら空の理由を出す() async throws {
+        let s = Screen(); defer { s.clean() }
+        let model: AppModel = s.model
+        await model.select(.board(soft))
+        s.now += 4
+        let auto = Task.immediate { await model.autoRefreshList() }
+        await model.select(.board(soft))
+        _ = await auto.value
+        #expect(model.notice == "インターネットに接続できません" && model.canRetry)
     }
 
     @Test func 一覧の自動の取得は読み込み中を出さず手動を重ねたら出す() async throws {
@@ -476,7 +573,7 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         }
         try await t.fire()
         #expect(t.isIdle && t.s.preferences.autoRefresh)
-        #expect(t.s.model.notice == "自動更新を止めました。インターネットに接続できません" && t.s.model.canRetry)
+        #expect(t.s.model.notice == "スレの自動更新を止めました。インターネットに接続できません" && t.s.model.canRetry)
         t.auto.schedule()
         #expect(t.isIdle)
 
