@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>いたまえ | Mac の 5ch 専用ブラウザ</title>
+<meta name="description" content="macOS 用の 5ch 専用ブラウザ「いたまえ」。非公式。">
+<link rel="icon" href="../images/icon.png">
+<link rel="stylesheet" href="site-noren.css">
+<style>
+:root{color-scheme:light dark;--val:64px;--cloth:#1d3f7c;--bg:light-dark(#e4eaf0,#101828);--ink:light-dark(#10224a,#e8eefb);--sub:light-dark(#40527a,#a9b8d8);--ai:light-dark(#1d3f7c,#9dbbf5);--wood:#7a4a24}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.9 "Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;padding-top:var(--val);text-align:center}
+.wrap{max-width:1080px;margin:auto;padding:0 20px}
+h1{font-size:clamp(56px,13vw,132px);line-height:1.15;margin:56px 0 0;color:var(--ai);letter-spacing:.04em}
+.lead{font-size:clamp(20px,3.4vw,30px);margin:8px 0 28px}
+a{color:var(--ai)}
+.dl,#again{font:inherit;border:0;border-radius:99px;padding:14px 34px;background:#1d3f7c;color:#fff}
+#again{background:none;color:var(--ai);border:2px solid currentColor;padding:8px 22px;cursor:pointer}
+.env{margin:10px 0 0;color:var(--sub);font-size:15px}
+.shot{margin:32px 0 0;color:var(--sub)}
+.nr-playing .shot{animation:come 2.3s cubic-bezier(.2,.7,.2,1) both}
+@keyframes come{0%,15%{transform:scale(.9)}100%{transform:none}}
+h2{font-size:clamp(28px,5vw,44px);line-height:1.4;margin:0 0 12px;color:var(--ai)}
+.sell{display:grid;grid-template-columns:1fr 1fr;gap:12px 56px;align-items:center;text-align:left;padding:64px 0;border-bottom:6px solid var(--wood)}
+.sell:first-of-type{margin-top:40px}
+.sell p{margin:0}.sell .more{color:var(--sub)}
+.sell:nth-of-type(even) picture{order:2}
+.sell picture,.sell img{display:block;width:100%;height:auto}
+.cond{font-size:13px;color:var(--sub)}
+.icon{display:block;margin:40px auto 0;width:96px;height:96px}
+.icon+h1{margin-top:8px}
+.menu{list-style:none;padding:0;columns:3 240px;column-gap:40px;text-align:left}
+.menu li{break-inside:avoid;border-bottom:1px dashed var(--sub);padding:8px 2px}
+section.plain{margin-top:88px}
+.steps,.notes{text-align:left;max-width:38em;margin:20px auto;padding-left:1.4em}
+.steps li,.notes li{margin:10px 0}
+footer{margin-top:88px;background:#1d3f7c;color:#fff;padding:40px 20px 56px;font-size:14px}
+footer a,footer #again{color:#fff}
+@media(max-width:700px){.sell{grid-template-columns:1fr;padding:44px 0}.sell:nth-of-type(even) picture{order:0}}
+</style>
+</head>
+<body>
+<div class="nr-static" aria-hidden="true"></div>
+<script src="site-noren.js"></script>
+<script>
+window.Noren && Noren({ id: 'a', panels: 4, gap: 6, slit: .17, hem: 12, valance: 64,
+  light: { cloth: '#1d3f7c', ink: '#f4f7fd' }, dark: { cloth: '#1d3a72', ink: '#e8eefb' },
+  draw: function (g, W, H) {
+    var s = Math.min(W / 4 * .72, H * .3);
+    g.font = '700 ' + s + 'px "Hiragino Maru Gothic ProN", sans-serif';
+    'いたまえ'.split('').forEach(function (c, i) { g.fillText(c, W * (i + .5) / 4, H * .46); });
+  } });
+</script>
+<main class="wrap">
+<img class="icon" src="../images/icon.png" width="96" height="96" alt="">
+<h1>いたまえ</h1>
+<p class="lead">Mac で 5ch を、<span style="display:inline-block">軽く、美しく読む。</span></p>
+<button class="dl" disabled>ダウンロード（準備中）</button>
+<p class="env">macOS 26 以降、Apple シリコンの Mac</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="../images/hero-dark.png"><img src="../images/hero-light.png" width="2447" height="1649" alt="いたまえの画面。左に板一覧、中央にスレ一覧、右にレスがカードで並んでいる"></picture><figcaption>画面の板、スレ、書き込み、画像は、すべて撮影用に作った見本です。</figcaption></figure>
+<section class="sell">
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-lightweight-dark.png"><img src="../images/feature-lightweight.png" width="1282" height="880" alt="1000レスあるスレの、996番から1000番までを表示した画面" loading="lazy"></picture>
+<div><h2>軽い</h2><p>作り物の1000レスのスレを開いて測ると、メモリは 62MB でした。上限の目標は 300MB です。</p><p class="cond">2026-12-29 の実測。Apple M5、macOS 27.3.1、リリース用ビルド、footprint の3回の中央値。使い方によって増えます。</p></div>
+</section>
+<section class="sell">
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-tree-dark.png"><img src="../images/feature-tree.png" width="1282" height="1118" alt="ツリー表示。2番への返信3番、その返信5番、さらに9番が段になって並んでいる" loading="lazy"></picture>
+<div><h2>返信がツリーで追える</h2><p>番号順と、返信のツリー表示を切り替えられます。</p><p class="more">&gt;&gt;1 に重ねると、元のレスが出ます。</p></div>
+</section>
+<section class="sell">
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-media-dark.png"><img src="../images/feature-media.png" width="1282" height="906" alt="本文のリンクの下に、カレーの絵が表示されたレス" loading="lazy"></picture>
+<div><h2>画像と動画は、その場で</h2><p>レスの中にそのまま表示します。動画は押すと再生します。</p><p class="more">初めは、よく使われる置き場所だけ自動で出し、ほかは押して表示します。</p></div>
+</section>
+<section class="sell">
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-search-dark.png"><img src="../images/feature-search.png" width="1282" height="1144" alt="スレ内の検索で「味噌汁」に色が付き、NG にしたレスが1行にたたまれた画面" loading="lazy"></picture>
+<div><h2>検索と NG</h2><p>スレの中も、全板のスレタイも探せます。</p><p class="more">見たくない ID、名前、語句は NG にできます。</p></div>
+</section>
+<section class="plain"><h2>できること</h2>
+<ul class="menu"><li>板一覧・スレ一覧・レスの3列</li><li>板の名前での絞り込み</li><li>お気に入りの板</li><li>既読位置と新着数</li><li>読んだスレの保存</li><li>スレの並べ替えと絞り込み</li><li>自動更新と自動スクロール</li><li>書き込みとスレ立て</li><li>レスへの返信と引用</li><li>自分のレスの印</li><li>タブ</li><li>全板のスレタイ検索</li><li>自分への返信の通知</li><li>過去ログの印</li><li>アスキーアート用のフォント</li><li>ショートカットキー</li><li>ライトとダーク</li><li>文字や色の設定</li></ul></section>
+<section class="plain"><h2>入れ方</h2>
+<ol class="steps">
+<li>dmg を開き、<code>Itamae.app</code>（いたまえ）を <code>Applications</code> へドラッグして、開きます。</li>
+<li>公証を受けていないため、最初は起動が止められます。警告を閉じます。</li>
+<li>「システム設定」の「プライバシーとセキュリティ」を開きます。</li>
+<li>いたまえの「このまま開く」を押します。</li>
+</ol>
+<p>Control キーを押しながら開く方法は使えません（macOS 15 以降）。<a href="https://support.apple.com/en-au/102445">Apple の案内</a></p>
+<p>配布するときは、ここに SHA-256 を載せます。手元の dmg と同じ値か確かめてから開いてください。</p></section>
+<section class="plain"><h2>使う前に</h2>
+<ul class="notes">
+<li><strong>書き込みとスレ立ては、取り消せません。</strong>送る前に内容と宛先を確かめてください。</li>
+<li><strong>画像を読み込むと、置いたサーバーにあなたの IP アドレスが伝わります。</strong></li>
+<li>全板のスレタイ検索では、入力した言葉と IP アドレスが外部の検索サイトに伝わります。</li>
+<li>スレ立ては、実際の掲示板での動作確認がまだです。</li>
+<li>BBSPINK には成人向けの板があります。</li>
+</ul></section>
+</main>
+<footer>
+<p>5ちゃんねる公式のアプリではありません。個人が作っている非公式のアプリです。</p>
+<p><a href="https://github.com/ninjin0802/Itamae">GitHub</a>　<a href="https://github.com/ninjin0802/Itamae/blob/main/LICENSE">MIT License</a>　<a href="https://github.com/ninjin0802/Itamae/blob/main/Itamae/Resources/Fonts/IPA_Font_License_Agreement_v1.0.txt">同梱フォント Monapo は IPA フォントライセンス v1.0</a></p>
+<button id="again" type="button" hidden>のれんをもう一度見る</button>
+</footer>
+</body>
+</html>

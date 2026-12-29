@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>いたまえ | お品書き</title>
+<meta name="description" content="macOS 用の 5ch 専用ブラウザ「いたまえ」。非公式。">
+<link rel="icon" href="../images/icon.png">
+<link rel="stylesheet" href="site-noren.css">
+<style>
+:root{color-scheme:light dark;--val:92px;--cloth:#16264a;--wall:light-dark(#edf0ee,#1b130d);--ink:light-dark(#17150f,#efe9df);--paper:light-dark(#fff,#e9ecea);--sumi:#15130f;--navy:#16264a;--beam:light-dark(#5a3517,#6e4322)}
+body{margin:0;background:var(--wall);color:var(--ink);font:17px/2 "Hiragino Mincho ProN","Yu Mincho",serif;padding-top:var(--val)}
+a{color:inherit}
+.wrap{max-width:1160px;margin:auto;padding:0 24px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:40px;align-items:start;padding-top:56px}
+.tate{writing-mode:vertical-rl;margin:0;height:470px;white-space:nowrap}
+.tate h1{font-size:96px;line-height:1.1;margin:0;font-weight:600;letter-spacing:.08em}
+.tate p{margin:0;margin-block-start:28px;margin-inline-start:2.5em;font-size:26px;letter-spacing:.14em}
+.shot{margin:0;font-size:13px}
+.nr-playing .shot{animation:come 2.3s cubic-bezier(.2,.7,.2,1) both}
+@keyframes come{0%,15%{transform:scale(.9)}100%{transform:none}}
+.buy{margin-top:28px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}
+.dl{font:inherit;font-size:20px;border:0;padding:14px 30px;background:var(--beam);color:#fff;box-shadow:inset 0 0 0 2px #ffffff55,0 6px 0 #0003}
+.env{margin:0}
+h2{font-size:32px;font-weight:600;line-height:1.4;margin:0}
+.beam{margin-top:80px;height:22px;background:linear-gradient(#8a562c,var(--beam) 40%,#2f1b0b);box-shadow:0 8px 14px #0005}
+.tan{display:grid;grid-template-columns:1fr 1fr;gap:64px 48px;list-style:none;margin:0 auto;padding:0 24px;max-width:1160px}
+.tan li{display:flex;flex-direction:row-reverse;gap:16px;align-items:flex-start}
+.tan .fuda{writing-mode:vertical-rl;flex:none;background:var(--paper);color:var(--sumi);height:400px;padding:28px 12px 20px;box-shadow:4px 10px 18px -8px #000a;position:relative}
+.tan .fuda:before{content:"";position:absolute;top:-6px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#a02a1c}
+.tan h3{font-size:30px;font-weight:600;margin:0 0 0 10px;line-height:1.4;letter-spacing:.08em}
+.tan p{margin:0;margin-block-start:1em;font-size:15px;line-height:1.9}
+.tan p+p{margin-block-start:0}
+.tan picture{flex:1;align-self:center}.tan img{display:block;width:100%;height:auto}
+.cond{font-size:12px;line-height:1.8;text-align:center;margin:24px 24px 0;opacity:.85}
+.tcy{text-combine-upright:all}
+section.plain{margin-top:88px}
+.scroll{overflow-x:auto;writing-mode:vertical-rl;width:100%;margin-top:24px;border-block:4px double var(--ink);padding:20px 0}
+.menu{list-style:none;margin:0;padding:0;height:19em;display:block}
+.menu li{font-size:21px;line-height:2.5;border-left:1px solid #8886;white-space:nowrap;padding:8px 0}
+.steps,.notes{max-width:38em;padding-left:1.4em}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:56px}
+footer{margin-top:88px;border-top:22px solid var(--beam);padding:32px 24px 56px;text-align:center;font-size:14px}
+#again{font:inherit;background:none;color:inherit;border:1px solid;padding:6px 20px;cursor:pointer}
+@media(max-width:860px){
+ .top{grid-template-columns:minmax(0,1fr)}
+ .tate{order:-1;justify-self:center;height:340px}.tate h1{font-size:64px}.tate p{font-size:19px;margin-block-start:16px}
+ .two{grid-template-columns:1fr;gap:40px}
+ .tan{grid-template-columns:minmax(0,1fr);gap:48px;padding:0 16px}
+ .tan li{flex-direction:column;align-items:center}
+ .tan .fuda{height:330px}
+ .tan picture{width:100%;flex:none}
+}
+</style>
+</head>
+<body>
+<div class="nr-static" aria-hidden="true"></div>
+<script src="site-noren.js"></script>
+<script>
+window.Noren && Noren({ id: 'b', panels: 4, gap: 9, slit: .24, hem: 4, valance: 92,
+  light: { cloth: '#16264a', ink: '#eef1ee' }, dark: { cloth: '#182a52', ink: '#e3e6e4' },
+  draw: function (g, W, H) {
+    var s = Math.min(W / 4 * .62, H * .2);
+    g.font = '600 ' + s + 'px "Hiragino Mincho ProN", serif';
+    // 縦書きは右の布から: いた｜まえ
+    [['い', 2, 0], ['た', 2, 1], ['ま', 1, 0], ['え', 1, 1]].forEach(function (c) {
+      g.fillText(c[0], W * (c[1] + .5) / 4, H * .36 + c[2] * s * 1.12);
+    });
+    // 両端の布に、のれんの丸紋
+    g.lineWidth = 5;
+    [.5, 3.5].forEach(function (i) { g.beginPath(); g.arc(W * i / 4, H * .72, s * .34, 0, 7); g.stroke();
+      g.save(); g.translate(W * i / 4, H * .72); var k = s * .34 / 36; g.scale(k, k); g.translate(-48, -50);
+      g.lineWidth = 5.5; g.lineCap = g.lineJoin = 'round';
+      g.stroke(new Path2D('M23.5 40L33 50L23.5 60M45 40L54.5 50L45 60M67.5 44.5L73 40V60')); g.restore(); });
+  } });
+</script>
+<main class="wrap">
+<div class="top">
+<div>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="../images/hero-dark.png"><img src="../images/hero-light.png" width="2447" height="1649" alt="いたまえの画面。左に板一覧、中央にスレ一覧、右にレスがカードで並んでいる"></picture><figcaption>画面の板、スレ、書き込み、画像は、すべて撮影用に作った見本です。</figcaption></figure>
+<div class="buy"><button class="dl" disabled>ダウンロード（準備中）</button>
+<p class="env">macOS 26 以降、Apple シリコンの Mac</p></div>
+</div>
+<div class="tate"><h1>いたまえ</h1><p>Macで5chを、<br>軽く、美しく読む。</p></div>
+</div>
+</main>
+<div class="beam" role="presentation"></div>
+<div class="wrap">
+<ul class="tan"><li><div class="fuda"><h3>軽い</h3><p>作り物の１０００レスのスレを開いて測ると、メモリは<span class="tcy">62</span>ＭＢでした。</p><p>上限の目標は３００ＭＢです。</p></div><picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-lightweight-dark.png"><img src="../images/feature-lightweight.png" width="1282" height="880" alt="1000レスあるスレの、996番から1000番までを表示した画面" loading="lazy"></picture></li><li><div class="fuda"><h3>返信がツリーで追える</h3><p>番号順と、返信のツリー表示を切り替えられます。</p><p><span class="tcy">&gt;&gt;1</span> に重ねると、元のレスが出ます。</p></div><picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-tree-dark.png"><img src="../images/feature-tree.png" width="1282" height="1118" alt="ツリー表示。2番への返信3番、その返信5番、さらに9番が段になって並んでいる" loading="lazy"></picture></li><li><div class="fuda"><h3>画像と動画はその場で</h3><p>レスの中にそのまま表示します。動画は押すと再生します。</p><p>初めは、よく使われる置き場所だけ自動で出し、ほかは押して表示します。</p></div><picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-media-dark.png"><img src="../images/feature-media.png" width="1282" height="906" alt="本文のリンクの下に、カレーの絵が表示されたレス" loading="lazy"></picture></li><li><div class="fuda"><h3>検索と ＮＧ</h3><p>スレの中も、全板のスレタイも探せます。</p><p>見たくない ＩＤ、名前、語句は ＮＧ にできます。</p></div><picture><source media="(prefers-color-scheme: dark)" srcset="../images/feature-search-dark.png"><img src="../images/feature-search.png" width="1282" height="1144" alt="スレ内の検索で「味噌汁」に色が付き、NG にしたレスが1行にたたまれた画面" loading="lazy"></picture></li></ul>
+<p class="cond">軽さは 2026-12-29 の実測。Apple M5、macOS 27.3.1、リリース用ビルド、footprint の3回の中央値。使い方によって増えます。</p>
+<section class="plain"><h2>お品書き</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="できることの一覧"><ul class="menu"><li>板一覧・スレ一覧・レスの3列</li><li>板の名前での絞り込み</li><li>お気に入りの板</li><li>既読位置と新着数</li><li>読んだスレの保存</li><li>スレの並べ替えと絞り込み</li><li>自動更新と自動スクロール</li><li>書き込みとスレ立て</li><li>レスへの返信と引用</li><li>自分のレスの印</li><li>タブ</li><li>全板のスレタイ検索</li><li>自分への返信の通知</li><li>過去ログの印</li><li>アスキーアート用のフォント</li><li>ショートカットキー</li><li>ライトとダーク</li><li>文字や色の設定</li></ul></div></section>
+<section class="plain two"><div><h2>入れ方</h2>
+<ol class="steps">
+<li>dmg を開き、<code>Itamae.app</code>（いたまえ）を <code>Applications</code> へドラッグして、開きます。</li>
+<li>公証を受けていないため、最初は起動が止められます。警告を閉じます。</li>
+<li>「システム設定」の「プライバシーとセキュリティ」を開きます。</li>
+<li>いたまえの「このまま開く」を押します。</li>
+</ol>
+<p>Control キーを押しながら開く方法は使えません（macOS 15 以降）。<a href="https://support.apple.com/en-au/102445">Apple の案内</a></p>
+<p>配布するときは、ここに SHA-256 を載せます。手元の dmg と同じ値か確かめてから開いてください。</p></div>
+<div><h2>使う前に</h2>
+<ul class="notes">
+<li><strong>書き込みとスレ立ては、取り消せません。</strong>送る前に内容と宛先を確かめてください。</li>
+<li><strong>画像を読み込むと、置いたサーバーにあなたの IP アドレスが伝わります。</strong></li>
+<li>全板のスレタイ検索では、入力した言葉と IP アドレスが外部の検索サイトに伝わります。</li>
+<li>スレ立ては、実際の掲示板での動作確認がまだです。</li>
+<li>BBSPINK には成人向けの板があります。</li>
+</ul></div></section>
+</div>
+<footer>
+<p>5ちゃんねる公式のアプリではありません。個人が作っている非公式のアプリです。</p>
+<p><a href="https://github.com/ninjin0802/Itamae">GitHub</a>　<a href="https://github.com/ninjin0802/Itamae/blob/main/LICENSE">MIT License</a>　<a href="https://github.com/ninjin0802/Itamae/blob/main/Itamae/Resources/Fonts/IPA_Font_License_Agreement_v1.0.txt">同梱フォント Monapo は IPA フォントライセンス v1.0</a></p>
+<button id="again" type="button" hidden>のれんをもう一度見る</button>
+</footer>
+</body>
+</html>

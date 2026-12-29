@@ -1,0 +1,19 @@
+/* のれんの器。3案の見本で共用する */
+.nr{position:absolute;left:0;top:0;width:100%;z-index:50;pointer-events:none;overflow:hidden}
+.nr.nr-full{position:fixed}
+.nr canvas{display:block}
+.nr i{position:absolute;left:0;right:0;top:0;height:11px;background:linear-gradient(#a8703d,#7a4a24 45%,#4c2c14);box-shadow:0 4px 9px #0006}
+/* 棒に掛ける乳（ち） */
+.nr::after{content:"";position:absolute;left:0;right:0;top:0;height:19px;background:linear-gradient(90deg,transparent 38%,var(--cloth) 38% 62%,transparent 62%) 0 0/var(--loop) 100% repeat-x;filter:drop-shadow(0 2px 2px #0007) brightness(1.12)}
+/* JavaScript や WebGL が無いときののれん */
+.nr-static{position:absolute;left:0;right:0;top:0;height:var(--val);z-index:40;pointer-events:none;border-top:11px solid #7a4a24;
+  background:repeating-linear-gradient(90deg,transparent 0 3px,var(--cloth) 3px calc(25% - 3px),transparent calc(25% - 3px) 25%);
+  border-radius:0 0 3px 3px;filter:drop-shadow(0 6px 5px #0004)}
+.nr-on .nr-static{display:none}
+[hidden]{display:none!important}
+*{box-sizing:border-box;min-width:0}
+img{max-width:100%}
+:focus-visible{outline:3px solid #ff9d00;outline-offset:3px}
+.shot{text-align:center}
+.shot picture,.shot img{display:block;width:100%;height:auto}
+.shot figcaption{font-size:13px;margin-top:4px;opacity:.8}
