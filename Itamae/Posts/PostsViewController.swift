@@ -453,7 +453,24 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     // MARK: - 本文
 
+    /// 通知から移るレス。そのスレの本文が組めたら移る
+    private var pendingJump: (id: ThreadID, number: Int)?
+
+    func jump(to number: Int, in id: ThreadID) {
+        pendingJump = (id, number)
+        applyJump()
+    }
+
+    private func applyJump() {
+        guard let jump = pendingJump, jump.id == shownID, ranges[jump.number] != nil else { return }
+        pendingJump = nil
+        show(post: jump.number)
+        select(post: jump.number)
+    }
+
     private func show(_ state: State) {
+        // ほかの位置合わせが済んだ後で移る
+        defer { applyJump() }
         // 読み込みで `canFollow` が変わる
         defer { onFollowChange() }
         if state.id != shownID {

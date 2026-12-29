@@ -42,6 +42,7 @@ final class SettingsWindowController: NSWindowController {
         let compact: Bool
         let sort: ThreadSort
         let media: Preferences.MediaDisplay
+        let notifies: Bool
     }
 
     private static let appearances: [(Preferences.Appearance, String)] = [(.auto, "自動"), (.light, "ライト"), (.dark, "ダーク")]
@@ -58,6 +59,7 @@ final class SettingsWindowController: NSWindowController {
     let appearance = NSPopUpButton(), font = NSPopUpButton(), spacing = NSPopUpButton(), accent = NSPopUpButton()
     let rows = NSPopUpButton(), sort = NSPopUpButton(), media = NSPopUpButton()
     let size = NSStepper()
+    let notifies = NSButton(checkboxWithTitle: "自分への返信を通知する", target: nil, action: nil)
     let sizeLabel = NSTextField(labelWithString: "")
     let logSize = NSTextField(labelWithString: "")
     let deleteLogs = NSButton(title: "ログを削除…", target: nil, action: nil)
@@ -80,6 +82,7 @@ final class SettingsWindowController: NSWindowController {
         ])
         addTab("一覧", "list.bullet", [("スレ一覧の行の高さ", rows), ("スレの並び順", sort)])
         addTab("レス", "text.bubble", [("画像の自動表示", media)])
+        addTab("通知", "bell", [("通知", notifies)])
         status.textColor = .secondaryLabelColor
         status.preferredMaxLayoutWidth = 260
         addTab("データ", "internaldrive", [
@@ -122,7 +125,8 @@ final class SettingsWindowController: NSWindowController {
 
     private static func state(of p: Preferences) -> State {
         State(appearance: p.appearance, fontName: p.fontName, fontSize: p.fontSize, spacing: p.lineSpacing,
-              accent: p.accent, compact: p.compactRows, sort: p.threadSort, media: p.mediaDisplay)
+              accent: p.accent, compact: p.compactRows, sort: p.threadSort, media: p.mediaDisplay,
+              notifies: p.notifiesReplies)
     }
 
     private func makeControls() {
@@ -157,7 +161,7 @@ final class SettingsWindowController: NSWindowController {
         size.valueWraps = false
         size.setAccessibilityLabel("文字の大きさ")
 
-        for control in [appearance, font, spacing, accent, rows, sort, size, media] as [NSControl] {
+        for control in [appearance, font, spacing, accent, rows, sort, size, media, notifies] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -203,6 +207,7 @@ final class SettingsWindowController: NSWindowController {
         rows.selectItem(at: state.compact ? 1 : 0)
         sort.selectItem(at: MainWindowController.sorts.firstIndex { $0.0 == state.sort } ?? 0)
         media.selectItem(at: Self.mediaDisplays.firstIndex { $0.0 == state.media } ?? 1)
+        notifies.state = state.notifies ? .on : .off
     }
 
     // 変えた項目だけを書く。ほかの項目まで書くと、初期値が保存されてしまう
@@ -218,6 +223,7 @@ final class SettingsWindowController: NSWindowController {
         case rows: preferences.compactRows = rows.indexOfSelectedItem == 1
         case sort: preferences.threadSort = MainWindowController.sorts[sort.indexOfSelectedItem].0
         case media: preferences.mediaDisplay = Self.mediaDisplays[media.indexOfSelectedItem].0
+        case notifies: preferences.notifiesReplies = notifies.state == .on
         default: break
         }
     }

@@ -1,10 +1,12 @@
 import AppKit
 import ItamaeCore
 import Observation
+import UserNotifications
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var model: AppModel?
     private var mainWindow: MainWindowController?
+    private var replyWatch: ReplyWatch?
     private var preferences: Preferences?
     private var settingsWindow: SettingsWindowController?
     private lazy var creditsWindow = CreditsWindowController()
@@ -27,6 +29,22 @@ import Observation
         mainWindow = MainWindowController(model: model, preferences: preferences)
         mainWindow?.showWindow(nil)
         mainWindow?.start()
+        watchReplies(model, preferences)
+    }
+
+    private func watchReplies(_ model: AppModel, _ preferences: Preferences) {
+        let watch = ReplyWatch(model: model, preferences: preferences, now: { Date() })
+        let center = UNUserNotificationCenter.current()
+        center.delegate = watch
+        watch.authorize = { Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) } }
+        watch.send = { request in Task { try? await UNUserNotificationCenter.current().add(request) } }
+        watch.open = { [weak self] id, host, number in
+            self?.mainWindow?.showWindow(nil)
+            NSApp.activate()
+            self?.mainWindow?.posts.jump(to: number, in: id)
+            await self?.model?.open(id, host: host)
+        }
+        replyWatch = watch
     }
 
     // Cookie は Sandbox の中なのでこのアプリ専用。通信先を限っているので、ほかの Cookie は入らない

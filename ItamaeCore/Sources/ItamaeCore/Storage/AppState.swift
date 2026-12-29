@@ -30,9 +30,13 @@ public struct ThreadRecord: Codable, Hashable, Sendable {
     public var openedAt: Date
     /// 自分のレスの番号。前の版の state.json にないので optional にする
     public var mine: Set<Int>?
+    /// 自分のレスの印を最後に付けた日時
+    public var postedAt: Date?
+    /// 返信として知らせたレスの番号
+    public var notified: Set<Int>?
 
     public init(title: String, host: String, lastModified: String?, count: Int, readUpTo: Int, openedAt: Date,
-                mine: Set<Int>? = nil) {
+                mine: Set<Int>? = nil, postedAt: Date? = nil) {
         self.title = title
         self.host = host
         self.lastModified = lastModified
@@ -40,6 +44,7 @@ public struct ThreadRecord: Codable, Hashable, Sendable {
         self.readUpTo = readUpTo
         self.openedAt = openedAt
         self.mine = mine
+        self.postedAt = postedAt
     }
 }
 

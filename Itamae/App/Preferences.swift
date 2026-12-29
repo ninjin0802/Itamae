@@ -8,7 +8,7 @@ import Observation
     enum MediaDisplay: String, CaseIterable { case all, known, none }
     private enum Key: String, CaseIterable {
         case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, showsTree
-        case autoRefresh, mediaDisplay
+        case autoRefresh, mediaDisplay, notifiesReplies
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
@@ -31,6 +31,7 @@ import Observation
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
     var autoRefresh: Bool { didSet { save(autoRefresh, .autoRefresh) } }
     var mediaDisplay: MediaDisplay { didSet { save(mediaDisplay.rawValue, .mediaDisplay) } }
+    var notifiesReplies: Bool { didSet { save(notifiesReplies, .notifiesReplies) } }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -47,6 +48,7 @@ import Observation
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
         autoRefresh = defaults.bool(forKey: Key.autoRefresh.rawValue)
         mediaDisplay = string(.mediaDisplay).flatMap(MediaDisplay.init) ?? .known
+        notifiesReplies = defaults.object(forKey: Key.notifiesReplies.rawValue) as? Bool ?? true
     }
 
     func reset() {
@@ -62,6 +64,7 @@ import Observation
         showsTree = initial.showsTree
         autoRefresh = initial.autoRefresh
         mediaDisplay = initial.mediaDisplay
+        notifiesReplies = initial.notifiesReplies
     }
 
     private static func clamped(_ size: Double) -> Double {

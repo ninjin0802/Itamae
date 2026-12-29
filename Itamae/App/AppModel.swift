@@ -82,6 +82,11 @@ enum PostingState: Equatable {
     /// 走っている取得の終わりを待つもの
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<Void, Never>]] = [:]
     /// 開いているスレを取りに行った結果
+    @ObservationIgnored var didPost: () -> Void = {}
+    /// 自分への返信が新しく届いた
+    @ObservationIgnored var didReceiveReplies: (ThreadID, _ host: String, _ title: String, [Post]) -> Void = { _, _, _, _ in }
+    /// スレを最後に取りに行った時刻
+    @ObservationIgnored private(set) var fetchedAt: [ThreadID: Date] = [:]
     @ObservationIgnored var didFetch: (_ added: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
 
     @ObservationIgnored private(set) var saveTask: Task<Void, Never>?
@@ -248,7 +253,7 @@ enum PostingState: Equatable {
     /// 開いているスレの続きを取る。間隔が足りなくて取らなければ、残りの秒数を返す
     func autoRefresh() async -> TimeInterval {
         guard let thread else { return 0 }
-        return await loadThread(thread.id, host: thread.host, openedAt: now(), manual: false, auto: true)
+        return await loadThread(thread.id, host: thread.host, openedAt: now(), manual: false, auto: true) ?? 0
     }
 
     func autoRefreshStopped(_ error: any Error) {
@@ -300,6 +305,36 @@ enum PostingState: Equatable {
               list.indices.contains(index + offset)
         else { return }
         await open(list[index + offset].id)
+    }
+
+    // MARK: - 返信の通知
+
+    /// 返信を調べに行くスレ。自分が書いてから 3 日以内のものを新しい順に 10 個まで。開いているスレは、ふつうの更新で調べる
+    func replyTargets() -> [(id: ThreadID, host: String)] {
+        let since = now().addingTimeInterval(-3 * 86400)
+        return state.threads.compactMap { key, record -> (id: ThreadID, host: String, at: Date)? in
+            let parts = key.split(separator: "/").map(String.init)
+            guard let at = record.postedAt, at >= since, record.mine?.isEmpty == false, record.count < 1000,
+                  !state.gone.contains(key), parts.count == 2, let id = ThreadID(board: parts[0], key: parts[1])
+            else { return nil }
+            return (id, menuBoard(id.board)?.host ?? record.host, at)
+        }
+        .sorted { $0.at > $1.at }.prefix(10).filter { $0.id != thread?.id }.map { ($0.id, $0.host) }
+    }
+
+    /// 続きを取り、返信があれば `didReceiveReplies` で知らせる。失敗は false
+    func checkReplies(_ id: ThreadID, host: String) async -> Bool {
+        await loadThread(id, host: host, openedAt: now(), manual: false) != nil
+    }
+
+    private func report(_ posts: [Post], of id: ThreadID, after: Int) {
+        guard let record = state.threads[id.storageKey] else { return }
+        let replies = Replies.to(record.mine ?? [], in: posts, after: after)
+            .filter { record.notified?.contains($0.number) != true }
+        guard !replies.isEmpty else { return }
+        state.threads[id.storageKey]?.notified = (record.notified ?? []).union(replies.map(\.number))
+        changed()
+        didReceiveReplies(id, record.host, record.title, replies)
     }
 
     func draft(for id: ThreadID) -> Draft {
@@ -362,6 +397,7 @@ enum PostingState: Equatable {
         case .unknown: postings[id] = .unknown
         case .success(let number, _):
             postings[id] = nil
+            didPost()
             if let number, let sent = sent[id], number > sent.after {
                 searching[id] = nil
                 markPosted(number, id)
@@ -435,6 +471,7 @@ enum PostingState: Equatable {
         case .unknown: creations[key] = .unknown
         case .success(_, let place):
             creations[key] = nil
+            didPost()
             guard let creation = created[key] else { return }
             let board = creation.board
             var draft = threadDraft(for: board)
@@ -508,6 +545,7 @@ enum PostingState: Equatable {
         // 書き換える式の中で state を読むと排他違反で落ちるので、先に取り出す
         let mine = state.threads[id.storageKey]?.mine ?? []
         state.threads[id.storageKey]?.mine = mine.union([number])
+        state.threads[id.storageKey]?.postedAt = now()
         changed()
     }
 
@@ -607,7 +645,7 @@ enum PostingState: Equatable {
 
     @discardableResult
     private func loadThread(_ id: ThreadID, host: String, openedAt: Date, manual: Bool,
-                            auto: Bool = false) async -> TimeInterval {
+                            auto: Bool = false) async -> TimeInterval? {
         let request = Request.thread(id)
         var isOpen: Bool { thread?.id == id }
         guard loading.insert(request).inserted else { return 0 }
@@ -625,6 +663,7 @@ enum PostingState: Equatable {
         }
         let started = searching[id]
         var added = false
+        fetchedAt[id] = now()
         do {
             let result = try await client.dat(host: host, id: id, cached: cached)
             await gate.recordSuccess(request, now: now())
@@ -658,12 +697,16 @@ enum PostingState: Equatable {
                     lastModified = nil
                     saveFailed(error)
                 }
+                // これより後の番号が、新しく届いたレス
+                let previous = state.threads[id.storageKey]?.count ?? 0
                 remember(id, host: host, log: log, lastModified: lastModified, openedAt: openedAt)
                 if isOpen {
                     added = log.posts.count > thread?.posts.count ?? 0
                     show(log, auto: auto)
                 }
                 find(started, in: log.posts, of: id)
+                // 自分のレスの番号が分かった後で調べる
+                report(log.posts, of: id, after: previous)
             }
             if isOpen {
                 // 自動の取得が成功したら、前の失敗の知らせは古い
@@ -677,6 +720,7 @@ enum PostingState: Equatable {
                 if !auto { fail(request, error) }
                 didFetch(false, error, auto)
             }
+            return nil
         }
         return 0
     }
