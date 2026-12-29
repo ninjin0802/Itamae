@@ -12,6 +12,8 @@ final class ConfirmSheet: NSPanel, NSTextViewDelegate {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 480, height: 380), styleMask: [.titled],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
+        // シートが出ていても終了できるようにする。送信中は AppDelegate が確かめる
+        preventsApplicationTerminationWhenModal = false
         title = "書き込み確認"
 
         let heading = NSTextField(labelWithString: "書き込み確認")

@@ -10,6 +10,16 @@ extension NSAttributedString.Key {
 
 /// 1つのレスの列で、枠が共有するもの
 @MainActor final class MediaContext {
+    /// 動画の仕組み（AVPlayer）が使う置き場。テストでは利用者のものに触れないよう、nil のまま
+    static var cookies: HTTPCookieStorage?
+
+    /// AVPlayer は共有の置き場に Cookie を保存し、止める設定がないので、掲示板のもの以外を消す
+    static func dropVideoCookies() {
+        for cookie in cookies?.cookies ?? [] where !isAllowedHost("x" + cookie.domain) {
+            cookies?.deleteCookie(cookie)
+        }
+    }
+
     var display = Preferences.MediaDisplay.known
     lazy var loader = MediaLoader()
     /// `押して表示` を押したアドレス。組み直しても出したままにする
@@ -226,7 +236,8 @@ final class MediaView: NSButton, WKNavigationDelegate, WKUIDelegate {
             starting = Task { [weak self, loader = context.loader] in
                 let final = await loader.resolve(url)
                 guard !Task.isCancelled, let self else { return }
-                if let final { show(context.makePlayer(final)) } else { fail() }
+                // AVPlayer は投稿用の Cookie も送るので、掲示板の上の動画は再生しない
+                if let final, !isAllowedHost(final.host() ?? "") { show(context.makePlayer(final)) } else { fail() }
             }
         case .youtube(let id):
             let configuration = WKWebViewConfiguration()
@@ -274,11 +285,13 @@ final class MediaView: NSButton, WKNavigationDelegate, WKUIDelegate {
         starting?.cancel()
         starting = nil
         status = nil
+        let hadPlayer = player != nil
         player?.player?.pause()
         player?.player?.replaceCurrentItem(with: nil)
         player?.player = nil
         player?.removeFromSuperview()
         player = nil
+        if hadPlayer { MediaContext.dropVideoCookies() }
         web?.pauseAllMediaPlayback()
         web?.stopLoading()
         web?.removeFromSuperview()

@@ -306,6 +306,9 @@ enum PostingState: Equatable {
 
     var posting: PostingState { thread.flatMap { postings[$0.id] } ?? .idle }
 
+    /// どれかの書き込みかスレ立ての返事を待っている
+    var isSending: Bool { postings.values.contains(.sending) || creations.values.contains(.sending) }
+
     func submitDraft() async {
         guard let thread, !thread.isGone else { return }
         let id = thread.id
@@ -333,7 +336,7 @@ enum PostingState: Equatable {
         postings[id] = .sending
         // 確認を読んでいる間に届いたレスは、自分のものではない
         sent[id]?.after = lastNumber(thread)
-        await finish(await poster.confirm(form), id)
+        await finish(await poster.confirm(form, id: id), id)
     }
 
     func cancelPost() {

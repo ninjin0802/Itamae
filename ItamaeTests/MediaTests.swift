@@ -3,6 +3,7 @@ import AppKit
 import ItamaeCore
 import Synchronization
 import Testing
+import UniformTypeIdentifiers
 import WebKit
 @testable import Itamae
 
@@ -75,6 +76,21 @@ func png(_ width: Int, _ height: Int) -> Data {
         context.fill(CGRect(x: index * width / 8, y: 0, width: width / 8 + 1, height: height))
     }
     return NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
+}
+
+private func gif(_ side: Int, _ frames: Int) -> Data {
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, frames, nil)!
+    let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    for index in 0..<frames {
+        context.setFillColor(gray: CGFloat(index) / CGFloat(frames), alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+    }
+    CGImageDestinationFinalize(destination)
+    return data as Data
 }
 
 private let known = "https://i.imgur.com/AbC1234.jpg"
@@ -352,6 +368,42 @@ private func footprint() -> Int {
         #expect(requests[0].value(forHTTPHeaderField: "Referer")?.contains("soft") == false)
         s.controller.media.stop()
         #expect(view.web == nil && web.superview == nil)
+    }
+
+    @Test func 動画の再生で受けたCookieは残さず掲示板の上の動画は再生しない() async throws {
+        // サンドボックスでは、このアプリの保存データに触れないメモリだけの置き場になる
+        let cookies = HTTPCookieStorage.sharedCookieStorage(forGroupContainerIdentifier: "ItamaeTests.\(UUID().uuidString)")
+        MediaContext.cookies = cookies
+        defer { MediaContext.cookies = nil }
+        for domain in [".5ch.io", ".bbspink.com", "egg.5ch.io", "video.example.com", "evil5ch.io"] {
+            cookies.setCookie(HTTPCookie(properties: [.domain: domain, .path: "/", .name: "n", .value: "v",
+                                                      .expires: Date().addingTimeInterval(3600)])!)
+        }
+        let outside = "https://video.example.com/a.mp4", inside = "https://egg.5ch.io/a.mp4"
+        let s = try await screen([outside: .init(), inside: .init()], [1: outside, 2: inside])
+        defer { s.clean() }
+        var made: [URL] = []
+        s.controller.media.makePlayer = { made.append($0); return AVPlayer() }
+        let found = views(s)
+        found[1].performClick(nil)
+        try await s.wait { found[1].isFailed }
+        #expect(made.isEmpty)
+        found[0].performClick(nil)
+        try await s.wait { found[0].player != nil }
+        s.controller.media.stop()
+        #expect(Set(cookies.cookies?.map(\.domain) ?? []) == [".5ch.io", ".bbspink.com", "egg.5ch.io"])
+    }
+
+    @Test(arguments: [(1000, 27, false), (100, 27, true)])
+    func 大きい動くGIFは静止画で出す(side: Int, frames: Int, animates: Bool) async throws {
+        let url = "https://i.imgur.com/AbC1234.gif"
+        FakeMedia.reset([url: .init(body: gif(side, frames))])
+        let viewer = MediaViewer(frame: NSRect(x: 0, y: 0, width: 600, height: 500), url: URL(string: url)!,
+                                 loader: MediaLoader(configuration: FakeMedia.configuration), scale: 2)
+        await viewer.loading?.value
+        let image = try #require(viewer.picture.image)
+        let count = (image.representations.first as? NSBitmapImageRep)?.value(forProperty: .frameCount) as? Int
+        #expect((count == frames) == animates, "\(String(describing: count))")
     }
 
     @Test func 画像のないスレでは枠を作らない() async throws {

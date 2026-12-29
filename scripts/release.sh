@@ -20,6 +20,8 @@ version="${version}${prerelease:+-${prerelease}}"
 tags=$(git tag --points-at HEAD)
 grep -qxF "v${version}" <<<"${tags}" ||
   die "HEAD にタグ v${version} がありません（HEAD のタグ: ${tags:-なし}）"
+[ "$(git cat-file -t "refs/tags/v${version}")" = tag ] ||
+  die "v${version} が注釈付きタグではありません（git tag -a で付けてください）"
 
 dmg="Itamae-${version}.dmg"
 [ ! -e "${dmg}" ] || die "${dmg} が既にあります。上書きしないので、移すか消してから実行してください"
@@ -29,9 +31,13 @@ work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 
 xcodebuild build -quiet -project Itamae.xcodeproj -scheme Itamae -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath "${work}/build"
+  -destination 'platform=macOS' -derivedDataPath "${work}/build" \
+  DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES STRIP_STYLE=debugging
 app="${work}/build/Build/Products/Release/Itamae.app"
 codesign --verify --strict "${app}"
+# 記号表などに、ビルドした人のパスが残っていたら配らない
+leaks=$(LC_ALL=C grep -ral -e "/Users/" -e "$(pwd -P)" "${app}" || true)
+[ -z "${leaks}" ] || die "アプリにビルド元のパスが残っています"$'\n'"${leaks}"
 
 mkdir "${work}/dmg"
 ditto "${app}" "${work}/dmg/Itamae.app"

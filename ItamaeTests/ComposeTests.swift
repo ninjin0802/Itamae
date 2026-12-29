@@ -259,6 +259,42 @@ private actor Server: HTTPTransport {
         #expect(await f.server.datCount == before + 1)
     }
 
+    @Test func 確認画面のフォームが別のスレのものなら送り直さない() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        f.write("本文")
+        await f.server.set(postURL, confirmPage(b))
+        await f.model.submitDraft()
+        await f.model.confirmPost()
+        #expect(await f.server.posts.count == 1)
+        #expect(f.model.posting == .failed("書き込めませんでした"))
+        #expect(f.model.draft(for: a).message == "本文")
+    }
+
+    @Test func 送信中の終了は確かめ待つなら返事の後に閉じる() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var asked = 0, terminated = 0, waits = false
+        delegate.askWhileSending = { asked += 1; return waits }
+        delegate.terminate = { terminated += 1 }
+        #expect(delegate.terminationReply(f.model) == .terminateNow)
+        #expect(asked == 0)
+
+        f.write("本文")
+        await f.server.hold(postURL)
+        let post = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        #expect(delegate.terminationReply(f.model) == .terminateNow)
+        waits = true
+        #expect(delegate.terminationReply(f.model) == .terminateCancel)
+        #expect(asked == 2 && terminated == 0)
+        await f.server.release(postURL)
+        await post.value
+        await delegate.waiting?.value
+        #expect(terminated == 1)
+    }
+
     @Test func 本文が空白だけなら送らない() async {
         let f = Fixture(); defer { f.clean() }
         await f.open()
@@ -596,6 +632,20 @@ private actor Server: HTTPTransport {
         await c.f.server.set(postURL, "<title>?</title>")
         c.composer.submit()
         try await c.wait { c.composer.status.string == "書き込めたか分かりません。スレを更新して確かめてください。" }
+    }
+
+    @Test func 本文を入れ替えたら取り消しの履歴を消し打っただけでは消さない() async throws {
+        let c = Column(); defer { c.clean() }
+        try await c.open()
+        c.composer.focus()
+        c.composer.body.insertText("返信の文", replacementRange: c.composer.body.selectedRange())
+        try await c.wait { c.f.model.draft(for: a).message == "返信の文" }
+        let undo = try #require(c.composer.body.undoManager)
+        #expect(undo.canUndo)
+        // 書き込みの成功と同じく、下書きを外から空にする
+        c.f.write("")
+        try await c.wait { c.composer.body.string.isEmpty }
+        #expect(!undo.canUndo)
     }
 
     @Test func 過去ログのスレには送れず理由を出す() async throws {

@@ -1,5 +1,6 @@
 import AppKit
 import ItamaeCore
+import Observation
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var model: AppModel?
@@ -13,6 +14,9 @@ import ItamaeCore
         NSApp.mainMenu = makeMainMenu()
         // テストの土台として起動したときは、利用者の保存データに触れない
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        MediaContext.cookies = .shared
+        // 前の起動で消し切れなかった分
+        MediaContext.dropVideoCookies()
         let preferences = Preferences(defaults: .standard)
         let model = AppModel(directory: .applicationSupportDirectory.appending(path: "Itamae", directoryHint: .isDirectory),
                              transport: URLSessionTransport(session: URLSession(configuration: Self.sessionConfiguration())),
@@ -33,8 +37,37 @@ import ItamaeCore
         return configuration
     }
 
+    /// 送信中の終了で聞く。true は返事を待つ
+    var askWhileSending: () -> Bool = {
+        let alert = NSAlert()
+        alert.messageText = "書き込みを送っています"
+        alert.informativeText = "今終了すると、書き込めたか分からなくなります。"
+        alert.addButton(withTitle: "終わるまで待つ")
+        alert.addButton(withTitle: "終了する")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    var terminate: () -> Void = { NSApp.terminate(nil) }
+    private(set) var waiting: Task<Void, Never>?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model.map(terminationReply) ?? .terminateNow
+    }
+
+    // `.terminateLater` はモーダルの実行ループになり、返事の処理が進むか確かめにくいので、いったん取り消して後で閉じる
+    func terminationReply(_ model: AppModel) -> NSApplication.TerminateReply {
+        waiting?.cancel()
+        guard model.isSending, askWhileSending() else { return .terminateNow }
+        waiting = Task { [weak self] in
+            for await isSending in Observations({ model.isSending }) where !isSending { break }
+            guard !Task.isCancelled else { return }
+            self?.terminate()
+        }
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         model?.flush()
+        MediaContext.dropVideoCookies()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

@@ -17,6 +17,11 @@ private func parse(_ text: String) -> [ThreadSummary] { SubjectParser.parse(CP93
     #expect(parse(lines.joined(separator: "\n")).map(\.title) == ["残る"])
 }
 
+@Test func 異常に大きいレス数は上限に切る() {
+    let threads = parse("1797332266.dat<>題 (9223372036854775807)\n1797332267.dat<>題 (1002)\n")
+    #expect(threads.map(\.count) == [100_000, 1002])
+}
+
 @Test func スレの識別子を検査する() throws {
     #expect(ThreadID(board: "a_B-1", key: "123456789") != nil)
     #expect(ThreadID(board: "../a", key: "123456789") == nil)

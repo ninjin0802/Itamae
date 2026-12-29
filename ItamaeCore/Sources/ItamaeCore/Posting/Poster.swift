@@ -81,10 +81,9 @@ public struct Poster: Sendable {
     }
 
     /// 利用者が確認画面の内容に同意したときだけ呼ぶ
-    public func confirm(_ form: PostForm) async -> PostOutcome {
-        let values = Dictionary(form.fields.map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first })
+    public func confirm(_ form: PostForm, id: ThreadID) async -> PostOutcome {
         guard PostForm.isPostAddress(form.action), let host = form.action.host(),
-              let id = ThreadID(board: values["bbs"] ?? "", key: values["key"] ?? ""),
+              form.values("bbs") == [id.board], form.values("key") == [id.key],
               let thread = Self.threadURL(host: host, id: id)
         else { return .failure(message: PostResponse.failed) }
         return await post(form, referer: thread)

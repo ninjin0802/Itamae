@@ -24,8 +24,9 @@ final class MediaViewer: NSView {
         loading = Task { [weak self] in
             guard let data = await loader.data(url), let (source, size) = MediaLoader.open(data), !Task.isCancelled
             else { return }
-            // 動く GIF は、元のデータのまま渡すと動く
-            if CGImageSourceGetCount(source) > 1 {
+            // 動く GIF は、元のデータのまま渡すと動く。全部のコマを開いた大きさ（画素 × 4 バイト）が大きければ静止画にする
+            let frames = CGImageSourceGetCount(source)
+            if frames > 1, Double(frames) * size.width * size.height * 4 <= 100 * 1024 * 1024 {
                 let image = NSImage(data: data)
                 image?.size = NSSize(width: size.width / scale, height: size.height / scale)
                 self?.picture.image = image
