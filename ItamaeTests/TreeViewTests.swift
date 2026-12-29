@@ -79,6 +79,10 @@ private func treeBody(_ number: Int) -> String {
 
     @Test func 既読は途切れず見えたところまでしか進めない() async throws {
         let s = try await tree(40); defer { s.clean() }
+        s.controller.readWait = {}
+        // 開いたときの予定は本物の待ちなので、予定し直す
+        s.scroll(to: 1)
+        s.scroll(to: 0)
         // 先頭の画面には 1 2 30 32 … が見える
         try await s.wait { s.readUpTo >= 2 }
         #expect(s.controller.lastVisiblePost()! >= 30)
@@ -88,7 +92,7 @@ private func treeBody(_ number: Int) -> String {
         var y: CGFloat = 0
         while y < s.controller.text.frame.height {
             s.scroll(to: min(y, s.controller.text.frame.height - s.height))
-            try await Task.sleep(for: .milliseconds(350))
+            await s.controller.readTask?.value
             y += s.height * 0.8
         }
         try await s.wait { s.readUpTo == 40 }

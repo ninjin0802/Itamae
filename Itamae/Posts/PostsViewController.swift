@@ -101,7 +101,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     /// マウスで出したポップアップのアンカー。キーで出したものは nil
     private var hovered: NSRange?
     private var escMonitor: Any?
-    private var readTask: Task<Void, Never>?
+    private(set) var readTask: Task<Void, Never>?
+    var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
 
@@ -580,8 +581,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
     private func scheduleRead() {
         readTask?.cancel()
-        readTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+        readTask = Task { [weak self, readWait] in
+            await readWait()
             // 別のスレに切り替わっていれば、番号を渡さない
             guard !Task.isCancelled, let self, model.thread?.id == shownID else { return }
             if isTree {

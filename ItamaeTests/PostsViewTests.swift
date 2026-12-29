@@ -236,6 +236,7 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
         let s = Screen(); defer { s.clean() }
         await s.transport.set(datURL(viewA), dat(40))
         await s.transport.set(datURL(viewB), dat(2))
+        s.controller.readWait = {}
         try await s.open(viewA, count: 40)
         try await s.wait { s.readUpTo > 0 }
         let first = s.controller.lastVisiblePost()!
@@ -247,9 +248,9 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
 
         s.scroll(to: s.controller.top(of: 35)!)
         await s.model.open(viewB, host: host)
-        try await Task.sleep(for: .milliseconds(500))
+        // 切り替え先の既読が付いた時点では、前のスレの予定は済んでいる
+        try await s.wait { s.model.unread(ThreadSummary(id: viewB, title: "", count: 2)) == 0 }
         #expect(s.readUpTo == 20)
-        #expect(s.model.unread(ThreadSummary(id: viewB, title: "", count: 2)) == 0)
     }
 
     @Test func 字体を変えても画面の先頭のレスを保つ() async throws {
