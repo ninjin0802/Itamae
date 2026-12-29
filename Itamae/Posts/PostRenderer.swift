@@ -33,6 +33,8 @@ struct PostStyle: Equatable, Sendable {
 struct RenderedThread {
     let text: NSAttributedString
     let ranges: [Int: NSRange]
+    /// 幅で縮める大きさが変わるので、組み直すかの判断に使う
+    var hasArt = false
 }
 
 enum PostRenderer {
@@ -43,7 +45,7 @@ enum PostRenderer {
 
     /// `posts` は表示する順
     @MainActor static func render(_ posts: [Post], style: PostStyle, indents: [Int: CGFloat] = [:], newFrom: Int? = nil,
-                       mine: Set<Int> = [], media: MediaContext? = nil,
+                       mine: Set<Int> = [], media: MediaContext? = nil, width: CGFloat = 0, art: [Int: Bool] = [:],
                        body parse: (Post) -> [PostSegment] = { PostBody.parse($0.rawBody) }) -> RenderedThread {
         let size = style.fontSize
         let font = style.fontName.flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
@@ -65,6 +67,7 @@ enum PostRenderer {
 
         let text = NSMutableAttributedString()
         var ranges: [Int: NSRange] = [:]
+        var hasArt = false
         func append(_ string: String, _ attributes: [NSAttributedString.Key: Any]) {
             text.append(NSAttributedString(string: string, attributes: attributes))
         }
@@ -136,7 +139,13 @@ enum PostRenderer {
             append("\n", head)
             let segments = parse(post)
             var body = plain
+            let plainBody = string(of: segments)
+            if art[post.number] ?? AsciiArt.isArt(plainBody) {
+                hasArt = true
+                body = artAttributes(body, plainBody, size: size, width: width - indent)
+            }
             body[.postSearch] = true
+            let bodyStart = text.length
             for segment in segments {
                 switch segment {
                 case .text(let string): append(string, body)
@@ -146,10 +155,49 @@ enum PostRenderer {
                 }
             }
             append("\n", plain)
+            // AA は行間がないので、1行目だけ見出しから離す
+            if body[.font] as? NSFont != plain[.font] as? NSFont,
+               let paragraph = (body[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                paragraph.paragraphSpacingBefore = size * 0.6
+                let first = (text.string as NSString).paragraphRange(for: NSRange(location: bodyStart, length: 0))
+                text.addAttribute(.paragraphStyle, value: paragraph, range: first)
+            }
             appendMedia(segments, of: post.number, plain)
             ranges[post.number] = NSRange(location: start, length: text.length - start)
         }
-        return RenderedThread(text: text, ranges: ranges)
+        return RenderedThread(text: text, ranges: ranges, hasArt: hasArt)
+    }
+
+    static func isArt(_ post: Post) -> Bool { AsciiArt.isArt(PostBody.plainText(post.rawBody)) }
+
+    private static func string(of segments: [PostSegment]) -> String {
+        segments.map {
+            switch $0 {
+            case .text(let text): text
+            case .anchor(_, let label), .link(_, let label), .thread(_, let label): label
+            }
+        }.joined()
+    }
+
+    /// 折り返さず、行間を詰め、`width` に入らなければ縮める。`width` が 0 以下なら縮めない
+    private static func artAttributes(_ plain: [NSAttributedString.Key: Any], _ string: String,
+                                      size: CGFloat, width: CGFloat) -> [NSAttributedString.Key: Any] {
+        guard var font = AsciiArtFont.font(size: size),
+              let paragraph = (plain[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+        else { return plain }
+        let longest = string.split(separator: "\n").map { (String($0) as NSString).size(withAttributes: [.font: font]).width }
+            .max() ?? 0
+        // ちょうどの幅は端数で切れるので、1 pt 残す
+        if width > 1, longest > width - 1 {
+            font = AsciiArtFont.font(size: (size * (width - 1) / longest * 10).rounded(.down) / 10) ?? font
+        }
+        paragraph.lineSpacing = 0
+        paragraph.lineBreakMode = .byClipping
+        var attributes = plain
+        attributes[.font] = font
+        attributes[.paragraphStyle] = paragraph
+        attributes[.ligature] = 0
+        return attributes
     }
 
     /// 新着の境目の行。左右の線はレイアウト側で描く

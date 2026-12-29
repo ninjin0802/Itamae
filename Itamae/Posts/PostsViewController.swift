@@ -12,6 +12,8 @@ final class PostTextView: NSTextView {
     var moveToStart: () -> Void = {}
     /// 利用者がキーかドラッグで上へ動かした
     var userScrolledUp: () -> Void = {}
+    /// 右クリックした文字の位置に足すメニューの項目
+    var menuItems: (Int) -> [NSMenuItem] = { _ in [] }
     /// Esc を使ったら true
     var escape: () -> Bool = { false }
 
@@ -24,6 +26,15 @@ final class PostTextView: NSTextView {
             || (event.keyCode == 49 && event.modifierFlags.contains(.shift)) { userScrolledUp() }
         super.keyDown(with: event)
         if visibleRect.minY < before - 1 { userScrolledUp() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        // 標準のメニューは使い回されることがあるので、写しに足す
+        let menu = super.menu(for: event)?.copy() as? NSMenu ?? NSMenu()
+        let items = menuItems(characterIndexForInsertion(at: convert(event.locationInWindow, from: nil)))
+        guard !items.isEmpty else { return menu }
+        for (index, item) in (items + [.separator()]).enumerated() { menu.insertItem(item, at: index) }
+        return menu
     }
 
     // ドラッグでの選択は、離すまでこの中で動く
@@ -206,6 +217,10 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
     private var isTree = false
     /// 今の字下げを組んだときの上限
     private var builtLimit: CGFloat = 0
+    /// 右クリックで切り替えたアスキーアートの表示。開いている間だけ覚える
+    private var art: [Int: Bool] = [:]
+    private var hasArt = false
+    private var builtWidth: CGFloat = 0
     /// 新着の最初の番号
     private var firstNew: Int?
     /// ツリーで画面に見えた番号。開いている間だけ覚える
@@ -258,6 +273,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
 
         makeTextView()
         connectMedia()
+        text.menuItems = { [weak self] in self?.artMenu(at: $0) ?? [] }
         find.posts = self
         text.escape = { [weak self] in
             guard let find = self?.find, !find.isHidden else { return false }
@@ -401,8 +417,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         resizeTask?.cancel()
         let finish = { [weak self] in
             guard let self else { return }
-            // 字下げの上限は幅で変わる
-            if isTree, !posts.isEmpty, builtLimit != indentLimit { rebuild() }
+            // 字下げの上限と、アスキーアートの縮め方は幅で変わる
+            if !posts.isEmpty, isTree && builtLimit != indentLimit || hasArt && builtWidth != textWidth { rebuild() }
             finishLayout()
             restore(resizeAnchor)
             resizeAnchor = nil
@@ -484,6 +500,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             order = []
             indents = [:]
             seen = []
+            art = [:]
+            hasArt = false
             firstNew = nil
             divider = nil
             selectedPost = nil
@@ -534,7 +552,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             removeDivider()
             let start = text.textStorage!.length
             let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style, mine: mine,
-                                               media: media)
+                                               media: media, width: textWidth, art: art)
+            hasArt = hasArt || rendered.hasArt
             replace(NSRange(location: start, length: 0), with: rendered.text)
             ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
             order += state.posts[posts.count...].map(\.number)
@@ -644,9 +663,9 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         }
     }
 
-    private var indentLimit: CGFloat {
-        PostRenderer.indent(depth: .max, width: text.textContainer?.size.width ?? 0)
-    }
+    private var textWidth: CGFloat { text.textContainer?.size.width ?? 0 }
+
+    private var indentLimit: CGFloat { PostRenderer.indent(depth: .max, width: textWidth) }
 
     /// 本文の全体を今の順で組み直す
     private func rebuild() {
@@ -654,6 +673,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         let rendered: RenderedThread
         indents = [:]
         builtLimit = indentLimit
+        builtWidth = textWidth
         if isTree {
             // 返信先を調べる解析と本文の組み立てで、同じ結果を使う
             let bodies = Dictionary(uniqueKeysWithValues: posts.map { ($0.number, PostBody.parse($0.rawBody)) })
@@ -664,15 +684,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
             }
             order = rows.map(\.post.number)
             rendered = PostRenderer.render(rows.map(\.post), style: style, indents: indents, newFrom: firstNew,
-                                           mine: mine, media: media) {
+                                           mine: mine, media: media, width: width, art: art) {
                 bodies[$0.number]!
             }
         } else {
             order = posts.map(\.number)
-            rendered = PostRenderer.render(posts, style: style, mine: mine, media: media)
+            rendered = PostRenderer.render(posts, style: style, mine: mine, media: media, width: textWidth, art: art)
         }
         replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
         ranges = rendered.ranges
+        hasArt = rendered.hasArt
         divider = nil
         if !isTree { insertDivider(before: firstNew) }
     }
@@ -1161,6 +1182,33 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         return rects
     }
 
+    // MARK: - アスキーアート
+
+    /// 右クリックした位置のレスの切り替え
+    func artMenu(at index: Int) -> [NSMenuItem] {
+        // 本文の末尾より下で押したら、最後のレス
+        let at = min(index, text.textStorage!.length - 1)
+        guard let number = order.last(where: { ranges[$0]!.location <= at }),
+              let post = posts.first(where: { $0.number == number })
+        else { return [] }
+        let item = NSMenuItem(title: "アスキーアートとして表示", action: #selector(toggleArt(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = number
+        item.state = art[number] ?? PostRenderer.isArt(post) ? .on : .off
+        return [item]
+    }
+
+    @objc private func toggleArt(_ item: NSMenuItem) {
+        guard let number = item.representedObject as? Int else { return }
+        art[number] = item.state != .on
+        closePopover()
+        let anchor = topPost()
+        rebuild()
+        finishLayout()
+        restore(anchor)
+        find.refresh()
+    }
+
     // MARK: - リンクとポップアップ
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -1211,7 +1259,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate,
         var area = view.convert(scroll.bounds, from: scroll)
         area.origin.y += covered
         area.size.height -= covered
-        let popover = PostPopover(posts: found, style: style, mine: mine, width: min(420, area.width - 16))
+        let popover = PostPopover(posts: found, style: style, mine: mine, width: min(420, area.width - 16), art: art)
         let below = line.minY - area.minY - 12, above = area.maxY - line.maxY - 12
         let wanted = min(popover.fittingHeight, area.height * 0.6)
         // 下に入らず、上のほうが広ければ上に出す。元の行は隠さない
