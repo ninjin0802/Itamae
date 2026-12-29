@@ -29,6 +29,7 @@ import Testing
         choose(c.accent, "緑")
         choose(c.rows, "詰める")
         choose(c.sort, "レス数順")
+        choose(c.direction, "昇順（少ない順）")
         #expect(c.media.titleOfSelectedItem == "よく使われる場所だけ自動")
         choose(c.media, "自動で出さない")
         c.size.doubleValue = 18
@@ -39,12 +40,14 @@ import Testing
         let saved = Preferences(defaults: UserDefaults(suiteName: s.suite)!)
         #expect(saved.appearance == .dark && saved.lineSpacing == .wide && saved.accent == "green")
         #expect(saved.compactRows && saved.threadSort == .count && saved.fontSize == 18)
+        #expect(saved.threadAscending)
         #expect(saved.mediaDisplay == .none)
         let name = try #require(saved.fontName)
         #expect(NSFont(name: name, size: 15) != nil)
 
         let reopened = settings(s)
         #expect(reopened.appearance.titleOfSelectedItem == "ダーク")
+        #expect(reopened.direction.titleOfSelectedItem == "昇順（少ない順）")
         #expect(reopened.accent.titleOfSelectedItem == "緑")
         #expect(reopened.media.titleOfSelectedItem == "自動で出さない")
         #expect(reopened.font.indexOfSelectedItem == 1)
@@ -56,6 +59,10 @@ import Testing
         let c = settings(s)
         s.preferences.threadSort = .number
         try await s.wait { c.sort.titleOfSelectedItem == "板の順" }
+        #expect(c.direction.itemTitles == ["降順（板の上から）", "昇順（板の下から）"])
+        #expect(c.direction.indexOfSelectedItem == 0)
+        s.preferences.threadAscending = true
+        try await s.wait { c.direction.titleOfSelectedItem == "昇順（板の下から）" }
     }
 
     @Test func 文字と色の変更は開いているレスにすぐ反映する() async throws {

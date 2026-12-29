@@ -38,6 +38,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     static let sorts: [(ThreadSort, String)] = [(.momentum, "勢い順"), (.number, "板の順"), (.count, "レス数順")]
 
+    /// 添字 0 が降順、1 が昇順
+    static func directions(_ sort: ThreadSort) -> [String] {
+        sort == .number ? ["降順（板の上から）", "昇順（板の下から）"] : ["降順（多い順）", "昇順（少ない順）"]
+    }
+
     private let model: AppModel
     private let preferences: Preferences
     private let split = NSSplitViewController()
@@ -207,6 +212,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
                 entry.target = self
                 entry.tag = index
             }
+            menu.addItem(.separator())
+            for (index, title) in Self.directions(preferences.threadSort).enumerated() {
+                let entry = menu.addItem(withTitle: title, action: #selector(sortDirection(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.tag = index
+            }
             item.menu = menu
             return item
         case Item.newThread:
@@ -373,6 +384,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         preferences.threadSort = Self.sorts[sender.tag].0
     }
 
+    @objc private func sortDirection(_ sender: NSMenuItem) {
+        preferences.threadAscending = sender.tag == 1
+    }
+
     @objc func toggleFavorite(_ sender: Any?) {
         if case .board(let board) = model.selection { model.toggleFavorite(board) }
     }
@@ -471,6 +486,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         }
         if item.action == #selector(sortThreads(_:)) {
             item.state = preferences.threadSort == Self.sorts[item.tag].0 ? .on : .off
+        }
+        if item.action == #selector(sortDirection(_:)) {
+            item.title = Self.directions(preferences.threadSort)[item.tag]
+            item.state = preferences.threadAscending == (item.tag == 1) ? .on : .off
         }
         if item.action == #selector(toggleFavorite(_:)) {
             guard case .board(let board) = model.selection else {

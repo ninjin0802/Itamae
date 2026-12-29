@@ -191,6 +191,8 @@ private func dat(_ title: String, _ count: Int) -> String {
         await model.select(.board(board))
         f.preferences.threadSort = .count
         #expect(model.threads.map(\.id) == [b, a])
+        f.preferences.threadAscending = true
+        #expect(model.threads.map(\.id) == [a, b])
         model.filter = "app"
         #expect(model.threads.map(\.id) == [a])
     }
@@ -340,6 +342,9 @@ private func dat(_ title: String, _ count: Int) -> String {
         await model.select(.saved)
         #expect(model.threads.map(\.title) == ["B", "A"])
         #expect(model.threads.map(\.count) == [2, 1])
+        // 読んだスレは向きの設定を受けない
+        f.preferences.threadAscending = true
+        #expect(model.threads.map(\.title) == ["B", "A"])
 
         try FileManager.default.removeItem(at: f.folder.appending(path: "logs/soft/\(b.key).dat"))
         await model.select(.saved)
@@ -447,12 +452,14 @@ private func dat(_ title: String, _ count: Int) -> String {
         preferences.accent = "red"
         preferences.compactRows = true
         preferences.threadSort = .number
+        #expect(!preferences.threadAscending)
+        preferences.threadAscending = true
         #expect(preferences.fontSize == 30)
 
         let reopened = Preferences(defaults: defaults)
         #expect(reopened.appearance == .dark && reopened.fontName == "Menlo" && reopened.fontSize == 30)
         #expect(reopened.lineSpacing == .wide && reopened.accent == "red" && reopened.compactRows)
-        #expect(reopened.threadSort == .number)
+        #expect(reopened.threadSort == .number && reopened.threadAscending)
 
         reopened.fontSize = 1
         #expect(reopened.fontSize == 10)
@@ -460,7 +467,7 @@ private func dat(_ title: String, _ count: Int) -> String {
         for preferences in [reopened, Preferences(defaults: defaults)] {
             #expect(preferences.appearance == .auto && preferences.fontName == nil && preferences.fontSize == 15)
             #expect(preferences.lineSpacing == .standard && preferences.accent == nil && !preferences.compactRows)
-            #expect(preferences.threadSort == .momentum)
+            #expect(preferences.threadSort == .momentum && !preferences.threadAscending)
         }
         #expect(defaults.string(forKey: "unrelated") == "keep")
     }

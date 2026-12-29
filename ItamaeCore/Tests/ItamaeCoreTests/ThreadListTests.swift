@@ -15,8 +15,9 @@ private let threads = [
     thread("1999913600", "新スレ", 10),
 ]
 
-private func titles(_ sort: ThreadSort, _ filter: String = "", _ list: [ThreadSummary] = threads) -> [String] {
-    ThreadList.arrange(list, sort: sort, filter: filter, now: now).map(\.title)
+private func titles(_ sort: ThreadSort, _ filter: String = "", _ list: [ThreadSummary] = threads,
+                    ascending: Bool = false) -> [String] {
+    ThreadList.arrange(list, sort: sort, ascending: ascending, filter: filter, now: now).map(\.title)
 }
 
 @Test func 並べ替えは多い順で同じ値は受け取った順() {
@@ -28,6 +29,21 @@ private func titles(_ sort: ThreadSort, _ filter: String = "", _ list: [ThreadSu
     let many = (0..<100).map { thread("1900000000", "\($0)", 1) }
     #expect(titles(.count, "", many) == many.map(\.title))
     #expect(titles(.momentum, "", many) == many.map(\.title))
+}
+
+@Test(arguments: [
+    (ThreadSort.momentum, false, ["新スレ", "ＭＡＣ 総合", "Windows", "Mac の話"]),
+    (.momentum, true, ["Mac の話", "ＭＡＣ 総合", "Windows", "新スレ"]),
+    (.count, false, ["Mac の話", "ＭＡＣ 総合", "Windows", "新スレ"]),
+    (.count, true, ["新スレ", "ＭＡＣ 総合", "Windows", "Mac の話"]),
+    (.number, false, ["Mac の話", "ＭＡＣ 総合", "Windows", "新スレ"]),
+    (.number, true, ["新スレ", "Windows", "ＭＡＣ 総合", "Mac の話"]),
+]) func 並び順ごとの昇順と降順で同じ値は板の順(sort: ThreadSort, ascending: Bool, expected: [String]) {
+    #expect(titles(sort, ascending: ascending) == expected)
+    #expect(titles(sort, "mac", ascending: ascending) == expected.filter { $0 == "Mac の話" || $0 == "ＭＡＣ 総合" })
+    let many = (0..<100).map { thread("1900000000", "\($0)", 1) }
+    let order = sort == .number && ascending ? many.reversed() : many
+    #expect(titles(sort, "", many, ascending: ascending) == order.map(\.title))
 }
 
 @Test(arguments: ["mac", "ＭＡＣ", "　mAc \n"]) func 絞り込みは大文字小文字と全角半角と前後の空白を区別しない(filter: String) {

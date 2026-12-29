@@ -41,6 +41,7 @@ final class SettingsWindowController: NSWindowController {
         let accent: String?
         let compact: Bool
         let sort: ThreadSort
+        let ascending: Bool
         let media: Preferences.MediaDisplay
         let notifies: Bool
     }
@@ -57,7 +58,7 @@ final class SettingsWindowController: NSWindowController {
     private let cookies: HTTPCookieStorage
     let tabs = NSTabViewController()
     let appearance = NSPopUpButton(), font = NSPopUpButton(), spacing = NSPopUpButton(), accent = NSPopUpButton()
-    let rows = NSPopUpButton(), sort = NSPopUpButton(), media = NSPopUpButton()
+    let rows = NSPopUpButton(), sort = NSPopUpButton(), direction = NSPopUpButton(), media = NSPopUpButton()
     let size = NSStepper()
     let notifies = NSButton(checkboxWithTitle: "自分への返信を通知する", target: nil, action: nil)
     let sizeLabel = NSTextField(labelWithString: "")
@@ -82,7 +83,7 @@ final class SettingsWindowController: NSWindowController {
             ("外観", appearance), ("本文のフォント", font), ("文字の大きさ", NSStackView(views: [sizeLabel, size])),
             ("行間", spacing), ("強調の色", accent),
         ])
-        addTab("一覧", "list.bullet", [("スレ一覧の行の高さ", rows), ("スレの並び順", sort)])
+        addTab("一覧", "list.bullet", [("スレ一覧の行の高さ", rows), ("スレの並び順", sort), ("スレの並びの向き", direction)])
         addTab("レス", "text.bubble", [("画像の自動表示", media)])
         addTab("通知", "bell", [("通知", notifies)])
         status.textColor = .secondaryLabelColor
@@ -131,7 +132,7 @@ final class SettingsWindowController: NSWindowController {
 
     private static func state(of p: Preferences) -> State {
         State(appearance: p.appearance, fontName: p.fontName, fontSize: p.fontSize, spacing: p.lineSpacing,
-              accent: p.accent, compact: p.compactRows, sort: p.threadSort, media: p.mediaDisplay,
+              accent: p.accent, compact: p.compactRows, sort: p.threadSort, ascending: p.threadAscending, media: p.mediaDisplay,
               notifies: p.notifiesReplies)
     }
 
@@ -167,7 +168,7 @@ final class SettingsWindowController: NSWindowController {
         size.valueWraps = false
         size.setAccessibilityLabel("文字の大きさ")
 
-        for control in [appearance, font, spacing, accent, rows, sort, size, media, notifies] as [NSControl] {
+        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -212,6 +213,9 @@ final class SettingsWindowController: NSWindowController {
         accent.selectItem(at: state.accent.map { accent.indexOfItem(withRepresentedObject: $0) } ?? 0)
         rows.selectItem(at: state.compact ? 1 : 0)
         sort.selectItem(at: MainWindowController.sorts.firstIndex { $0.0 == state.sort } ?? 0)
+        direction.removeAllItems()
+        direction.addItems(withTitles: MainWindowController.directions(state.sort))
+        direction.selectItem(at: state.ascending ? 1 : 0)
         media.selectItem(at: Self.mediaDisplays.firstIndex { $0.0 == state.media } ?? 1)
         notifies.state = state.notifies ? .on : .off
     }
@@ -228,6 +232,7 @@ final class SettingsWindowController: NSWindowController {
         case accent: preferences.accent = accent.selectedItem?.representedObject as? String
         case rows: preferences.compactRows = rows.indexOfSelectedItem == 1
         case sort: preferences.threadSort = MainWindowController.sorts[sort.indexOfSelectedItem].0
+        case direction: preferences.threadAscending = direction.indexOfSelectedItem == 1
         case media: preferences.mediaDisplay = Self.mediaDisplays[media.indexOfSelectedItem].0
         case notifies: preferences.notifiesReplies = notifies.state == .on
         default: break

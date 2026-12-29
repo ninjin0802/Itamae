@@ -7,7 +7,7 @@ import Observation
     enum LineSpacing: String, CaseIterable { case narrow, standard, wide }
     enum MediaDisplay: String, CaseIterable { case all, known, none }
     private enum Key: String, CaseIterable {
-        case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, showsTree
+        case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, threadAscending, showsTree
         case autoRefresh, mediaDisplay, hidesNG, notifiesReplies
     }
 
@@ -27,6 +27,7 @@ import Observation
     var accent: String? { didSet { save(accent, .accent) } }
     var compactRows: Bool { didSet { save(compactRows, .compactRows) } }
     var threadSort: ThreadSort { didSet { save(threadSort.rawValue, .threadSort) } }
+    var threadAscending: Bool { didSet { save(threadAscending, .threadAscending) } }
 
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
     var autoRefresh: Bool { didSet { save(autoRefresh, .autoRefresh) } }
@@ -48,6 +49,7 @@ import Observation
         accent = string(.accent)
         compactRows = defaults.bool(forKey: Key.compactRows.rawValue)
         threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
+        threadAscending = defaults.bool(forKey: Key.threadAscending.rawValue)
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
         autoRefresh = defaults.bool(forKey: Key.autoRefresh.rawValue)
         mediaDisplay = string(.mediaDisplay).flatMap(MediaDisplay.init) ?? .known
@@ -65,6 +67,7 @@ import Observation
         accent = initial.accent
         compactRows = initial.compactRows
         threadSort = initial.threadSort
+        threadAscending = initial.threadAscending
         showsTree = initial.showsTree
         autoRefresh = initial.autoRefresh
         mediaDisplay = initial.mediaDisplay

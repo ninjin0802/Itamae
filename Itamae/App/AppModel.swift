@@ -187,7 +187,7 @@ enum PostingState: Equatable {
     var threads: [ThreadSummary] {
         // 保存済みは開いた日時の順のまま出す
         ThreadList.arrange(listed, sort: selection == .saved ? .number : preferences.threadSort,
-                           filter: filter, now: now())
+                           ascending: selection != .saved && preferences.threadAscending, filter: filter, now: now())
     }
 
     var isLoading: Bool {

@@ -106,6 +106,43 @@ import Testing
         #expect(m.controller.newThread == nil)
     }
 
+    @Test func 並びの向きはメニューで選べ選択と前後のスレを保ってすぐ並び直す() async throws {
+        let m = Main(); defer { m.clean() }
+        let menu = try #require((try m.item("sort") as? NSMenuToolbarItem)?.menu)
+        func checked() -> [String] { menu.update(); return menu.items.filter { $0.state == .on }.map(\.title) }
+        func choose(_ title: String) throws {
+            menu.update()
+            let entry = try #require(menu.item(withTitle: title))
+            NSApp.sendAction(try #require(entry.action), to: entry.target, from: entry)
+        }
+        #expect(checked() == ["勢い順", "降順（多い順）"])
+        #expect(menu.items.map(\.isSeparatorItem) == [false, false, false, true, false, false])
+
+        m.controller.threadList.loadViewIfNeeded()
+        let list = m.controller.threadList
+        let board = Board(name: "板", host: host, directory: "soft")
+        let a = ThreadID(board: "soft", key: "1700000001")!, b = ThreadID(board: "soft", key: "1700000002")!
+        await m.transport.set("https://\(host)/soft/subject.txt",
+                              "\(a.key).dat<>apple (1)\n\(b.key).dat<>banana (5)\n")
+        await m.transport.set("https://\(host)/soft/dat/\(a.key).dat", dat(1))
+        await m.transport.set("https://\(host)/soft/dat/\(b.key).dat", dat(5))
+        await m.model.select(.board(board))
+        try choose("レス数順")
+        await m.model.open(a, host: board.host)
+        await m.model.open(b, host: board.host)
+        try await m.wait { list.rows.map(\.id) == [b, a] && list.table.selectedRow == 0 }
+
+        try choose("昇順（少ない順）")
+        #expect(m.preferences.threadAscending && checked() == ["レス数順", "昇順（少ない順）"])
+        try await m.wait { list.rows.map(\.id) == [a, b] && list.table.selectedRow == 1 }
+        #expect(m.model.canGo(-1) && !m.model.canGo(1))
+
+        try choose("板の順")
+        #expect(checked() == ["板の順", "昇順（板の下から）"])
+        try choose("降順（板の上から）")
+        #expect(!m.preferences.threadAscending && checked() == ["板の順", "降順（板の上から）"])
+    }
+
     @Test func 番号順とツリーはツールバーとメニューで切り替える() throws {
         let m = Main(); defer { m.clean() }
         let group = try #require(try m.item("mode") as? NSToolbarItemGroup)
