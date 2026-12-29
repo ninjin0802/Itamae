@@ -170,7 +170,9 @@ private actor HeldTransport: HTTPTransport {
 
     @Test func メニューバーには置かない() throws {
         let items = try #require(NSApp.mainMenu).items.flatMap { $0.submenu?.items ?? [] }
-        #expect(!items.isEmpty && !items.contains { $0.title.contains("削除") })
+        let found = items.filter { $0.title.contains("削除") }
+            .map { "\($0.menu?.title ?? "?")/\($0.title) \($0.action.map { "\($0)" } ?? "-") hidden=\($0.isHidden)" }
+        #expect(!items.isEmpty && found.isEmpty, "\(found)")
         let app = try #require(NSApp.mainMenu?.items.first?.submenu).items
         #expect(!zip(app, app.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
     }

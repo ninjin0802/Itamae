@@ -58,7 +58,10 @@ extension ToolbarTests {
             #expect(!flags.isDisjoint(with: [.command, .control, .function]), "単独のキーは入力欄より先に取られる: \(item.title)")
             return name + (flags.contains(.command) ? "⌘" : "") + item.keyEquivalent.lowercased()
         }
-        #expect(Set(keys).count == keys.count, "\(keys)")
+        let dup = zip(items.filter { !$0.keyEquivalent.isEmpty }, keys)
+            .filter { pair in keys.filter { $0 == pair.1 }.count > 1 }
+            .map { "\($0.1) \($0.0.menu?.title ?? "?")/\($0.0.title) \($0.0.action.map { "\($0)" } ?? "-") hidden=\($0.0.isHidden) alt=\($0.0.isAlternate)" }
+        #expect(Set(keys).count == keys.count, "\(dup)")
         let spec = ["⌘1", "⌘2", "⌘3", "⌘[", "⌘]", "⌘" + upArrow, "⌘" + downArrow, "⌘r", "⌘n", "⌘\r", "⇧⌘n", "⌘d",
                     "⇧⌘t", "⌘t", "⌃\t", "⌃⇧\u{19}", "⇧⌘r", "⇧⌘l", "⌥⌘f", "⌥⌘b", "⌘f", "⌘g", "⇧⌘g", "⇧⌘f",
                     "⌘c", "⌘a", "⌘,", "⌘w", "⌘q"]

@@ -97,9 +97,16 @@ extension CardDrawTests {
         func place(_ number: Int) -> CGFloat {
             s.controller.cards.first { $0.number == number }.map { $0.rect.minY + 12 - s.y } ?? .infinity
         }
+        var before = ""
         func expect(_ number: Int, _ gap: CGFloat, _ tag: String) async throws {
             try await settle(s)
-            #expect(abs(place(number) - gap) < 1, "\(tag) \(place(number)) != \(gap)")
+            func state() -> String {
+                "place=\(place(number)) y=\(s.y) h=\(s.controller.text.frame.height) w=\(s.controller.scroll.contentView.bounds.width) 倍率=\(s.window.backingScaleFactor)"
+            }
+            let first = state()
+            let ok = abs(place(number) - gap) < 1
+            if !ok { try await Task.sleep(for: .seconds(1)); s.window.displayIfNeeded() }
+            #expect(ok, "\(tag) 期待 \(gap) / \(first) / 1秒後 \(state()) / 前 \(before)")
         }
         try await settle(s)
         let opened = place(101)
@@ -120,6 +127,7 @@ extension CardDrawTests {
         await s.model.refresh()
         try await s.wait { s.controller.ranges.count == 210 }
         try await expect(150, 18, "途中の追記")
+        before = "place=\(place(150)) y=\(s.y) h=\(s.controller.text.frame.height)"
         s.window.setContentSize(NSSize(width: 460, height: 700))
         s.controller.view.layoutSubtreeIfNeeded()
         try await expect(150, 18, "幅の変更")
