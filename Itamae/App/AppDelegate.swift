@@ -108,6 +108,50 @@ import UserNotifications
         openURL(CreditsWindowController.repository.appending(path: "releases"))
     }
 
+    // テストで起動した本体は model がないので、ここから先へ進まない
+    @objc func uninstall(_ sender: Any?) {
+        guard let model, let identifier = Bundle.main.bundleIdentifier else { return }
+        func alert(_ title: String, _ message: String) -> NSAlert {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            return alert
+        }
+        guard Uninstaller.isContainer(.homeDirectory, of: identifier) else {
+            _ = alert("削除できません", "このアプリ専用のフォルダが見つかりません。").runModal()
+            return
+        }
+        Uninstaller(
+            root: .homeDirectory, defaults: .standard, domain: identifier, cookies: .shared, cache: .shared,
+            removeNotifications: {
+                UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            },
+            isSending: { model.isSending },
+            isRunningElsewhere: {
+                NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+                    .contains { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+            },
+            confirm: { message in
+                let question = alert("いたまえを削除しますか？", message)
+                question.addButton(withTitle: "キャンセル")
+                question.addButton(withTitle: "削除して終了").hasDestructiveAction = true
+                return question.runModal() == .alertSecondButtonReturn
+            },
+            notify: { _ = alert($0, $1).runModal() },
+            stop: { [weak self] in
+                model.discard()
+                self?.replyWatch?.stop()
+                self?.replyWatch = nil
+                self?.mainWindow?.posts.media.reset()
+                MediaContext.cookies = nil
+                Uninstaller.forgetLayout(of: NSApp.windows)
+            },
+            reveal: { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) },
+            terminate: terminate
+        ).run()
+    }
+
     // xib を使わないので、Mac 標準のキー（⌘Q ⌘W ⌘C ⌘A など）もここで用意する
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
@@ -128,6 +172,8 @@ import UserNotifications
             item("新しい版を確かめる…", #selector(openReleases(_:)), ""),
             .separator(),
             item("設定…", #selector(openSettings(_:)), ","),
+            .separator(),
+            item("いたまえを削除…", #selector(uninstall(_:)), ""),
             .separator(),
             item("いたまえを隠す", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
