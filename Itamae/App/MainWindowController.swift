@@ -25,7 +25,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSMenuI
         self.preferences = preferences
         sidebar = SidebarViewController(model: model, defaults: defaults)
         threadList = ThreadListViewController(model: model, preferences: preferences)
-        posts = PostsViewController(model: model)
+        posts = PostsViewController(model: model, preferences: preferences)
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 170

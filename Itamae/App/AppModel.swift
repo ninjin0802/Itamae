@@ -82,8 +82,10 @@ struct OpenThread {
     var isLoading: Bool {
         if loading.contains(.menu) { return true }
         if case .board(let board) = selection, loading.contains(.list(board.directory)) { return true }
-        return thread.map { loading.contains(.thread($0.id)) } ?? false
+        return isLoadingThread
     }
+
+    var isLoadingThread: Bool { thread.map { loading.contains(.thread($0.id)) } ?? false }
 
     /// 今の知らせが通信の失敗なら、同じものを取り直せる
     var canRetry: Bool { notice != nil && notice == failure?.message }
@@ -155,6 +157,11 @@ struct OpenThread {
             }
         }
         await loadThread(id, host: host, openedAt: openedAt, manual: false)
+    }
+
+    /// 本文のスレへのリンク。板一覧に同じ板があれば、そのサーバー名で開く
+    func open(_ link: ThreadLink) async {
+        await open(link.id, host: menuBoard(link.id.board)?.host ?? link.host)
     }
 
     func refresh() async {

@@ -1,27 +1,88 @@
 import AppKit
+import ItamaeCore
 import Observation
 
-/// レスの列。本文はまだなく、知らせとスレの題名だけを出す
-final class PostsViewController: NSViewController {
-    private struct State: Sendable {
-        let notice: String?
-        let canRetry: Bool
-        let title: String
+/// 「ここから新着」の左右に線を引く
+private final class DividerFragment: NSTextLayoutFragment {
+    private var width: CGFloat { textLayoutManager?.textContainer?.size.width ?? 0 }
+
+    override var renderingSurfaceBounds: CGRect {
+        super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width,
+                                                  height: layoutFragmentFrame.height))
     }
 
+    override func draw(at point: CGPoint, in context: CGContext) {
+        super.draw(at: point, in: context)
+        guard let line = textLineFragments.first else { return }
+        let text = line.typographicBounds
+        let left = point.x - layoutFragmentFrame.minX
+        let y = point.y + text.midY
+        context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor)
+        context.fill(CGRect(x: left, y: y, width: point.x + text.minX - 10 - left, height: 1))
+        context.fill(CGRect(x: point.x + text.maxX + 10, y: y, width: left + width - point.x - text.maxX - 10, height: 1))
+    }
+}
+
+/// レスの列
+final class PostsViewController: NSViewController, NSTextViewDelegate,
+    @preconcurrency NSTextLayoutManagerDelegate,
+    @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
+    private struct State: Sendable {
+        let notice: String?
+        let canRetry, isLoading: Bool
+        let id: ThreadID?
+        let title: String
+        let posts: [Post]
+        let firstUnread: Int?
+        let style: PostStyle
+    }
+
+    /// 画面の先頭にあるレスと、画面の上端からのずれ
+    private typealias Anchor = (number: Int, gap: CGFloat)
+
+    private static let maxTextWidth: CGFloat = 640
+    private static let inset = NSSize(width: 28, height: 13)
+
     private let model: AppModel
+    private let preferences: Preferences
     let noticeBar = NSStackView()
     let notice = NSTextField(labelWithString: "")
     let retryButton = NSButton()
     private let separator = NSBox()
     private let threadTitle = NSTextField(wrappingLabelWithString: "")
+    let placeholder = NSTextField(labelWithString: "スレを選んでください")
+    let text = NSTextView(usingTextLayoutManager: true)
+    let scroll = NSScrollView()
+    private let highlight = NSBox()
+    private(set) var popover: PostPopover?
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
-    init(model: AppModel) {
+    private var shownID: ThreadID?
+    private var posts: [Post] = []
+    private var style: PostStyle?
+    private(set) var ranges: [Int: NSRange] = [:]
+    /// 境目の線を前に出しているレス
+    private(set) var divider: Int?
+    /// 開いてから利用者がまだ動かしていなければ、その位置
+    private var openedAt: CGFloat?
+    private(set) var selectedPost: Int?
+    /// マウスで出したポップアップのアンカー。キーで出したものは nil
+    private var hovered: NSRange?
+    private var escMonitor: Any?
+    private var readTask: Task<Void, Never>?
+    private var resizeTask: Task<Void, Never>?
+    private var resizeAnchor: Anchor?
+
+    init(model: AppModel, preferences: Preferences) {
         self.model = model
+        self.preferences = preferences
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("xib は使わない") }
+
+    private var clip: NSClipView { scroll.contentView }
+    private var layout: NSTextLayoutManager { text.textLayoutManager! }
 
     override func loadView() {
         notice.font = .systemFont(ofSize: 12)
@@ -41,30 +102,84 @@ final class PostsViewController: NSViewController {
         separator.boxType = .separator
         threadTitle.font = .systemFont(ofSize: 14, weight: .semibold)
 
+        makeTextView()
+
+        let background = NSBox()
+        background.boxType = .custom
+        background.borderWidth = 0
+        background.fillColor = .textBackgroundColor
+        placeholder.textColor = .secondaryLabelColor
+
         let header = NSStackView(views: [noticeBar, separator])
         header.orientation = .vertical
         header.spacing = 0
         view = NSView()
-        for child in [header, threadTitle] {
+        for child in [background, header, threadTitle, scroll, placeholder] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
         NSLayoutConstraint.activate([
+            background.topAnchor.constraint(equalTo: view.topAnchor),
+            background.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            background.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             noticeBar.widthAnchor.constraint(equalTo: header.widthAnchor),
             threadTitle.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 13),
-            threadTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            threadTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            threadTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.inset.width),
+            threadTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.inset.width),
+            scroll.topAnchor.constraint(equalTo: threadTitle.bottomAnchor, constant: 6),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            placeholder.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            placeholder.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
+    }
+
+    private func makeTextView() {
+        text.isEditable = false
+        // 貼り付け先でも見たままの文字になるように、文字だけをコピーする
+        text.isRichText = false
+        text.backgroundColor = .textBackgroundColor
+        text.textContainerInset = Self.inset
+        text.textContainer?.lineFragmentPadding = 0
+        text.textContainer?.widthTracksTextView = false
+        text.isVerticallyResizable = true
+        text.autoresizingMask = .width
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        text.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .cursor: NSCursor.pointingHand]
+        text.delegate = self
+        layout.delegate = self
+        text.setAccessibilityLabel("レス")
+        text.setAccessibilityCustomRotors([NSAccessibilityCustomRotor(label: "レス", itemSearchDelegate: self)])
+        text.addTrackingArea(NSTrackingArea(rect: .zero,
+                                            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                            owner: self))
+        highlight.boxType = .custom
+        highlight.borderWidth = 0
+        highlight.cornerRadius = 6
+        highlight.fillColor = .quaternarySystemFill
+        highlight.isHidden = true
+        text.addSubview(highlight, positioned: .below, relativeTo: nil)
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+                                               object: clip)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        Task { [weak self, model] in
+        Task { [weak self, model, preferences] in
             for await state in Observations({
-                State(notice: model.notice, canRetry: model.canRetry, title: model.thread?.title ?? "")
+                State(notice: model.notice, canRetry: model.canRetry, isLoading: model.isLoadingThread,
+                      id: model.thread?.id, title: model.thread?.title ?? "", posts: model.thread?.posts ?? [],
+                      firstUnread: model.thread?.firstUnread,
+                      style: PostStyle(fontName: preferences.fontName, fontSize: preferences.fontSize,
+                                       lineSpacing: preferences.lineSpacing))
             }) {
                 guard let self else { return }
                 notice.stringValue = state.notice ?? ""
@@ -73,9 +188,375 @@ final class PostsViewController: NSViewController {
                 separator.isHidden = state.notice == nil
                 retryButton.isHidden = !state.canRetry
                 threadTitle.stringValue = state.title
+                placeholder.isHidden = state.id != nil
+                scroll.isHidden = state.id == nil
+                view.layoutSubtreeIfNeeded()
+                show(state)
             }
         }
     }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let width = min(Self.maxTextWidth, max(0, scroll.contentSize.width - Self.inset.width * 2))
+        guard let container = text.textContainer, container.size.width != width else { return }
+        let anchor = resizeAnchor ?? topPost()
+        resizeAnchor = anchor
+        closePopover()
+        container.size = NSSize(width: width, height: 0)
+        resizeTask?.cancel()
+        let finish = { [weak self] in
+            guard let self else { return }
+            finishLayout()
+            restore(resizeAnchor)
+            resizeAnchor = nil
+        }
+        // 1000 レスの配置し直しは 0.2 秒ほどかかるので、ドラッグ中は止まるまで待つ
+        guard view.inLiveResize else { return finish() }
+        resizeTask = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { finish() }
+        }
+    }
+
+    // MARK: - 本文
+
+    private func show(_ state: State) {
+        if state.id != shownID {
+            shownID = state.id
+            readTask?.cancel()
+            closePopover()
+            posts = []
+            ranges = [:]
+            divider = nil
+            selectedPost = nil
+            openedAt = nil
+            replace(NSRange(location: 0, length: text.textStorage!.length), with: NSAttributedString())
+            finishLayout()
+            scrollTo(0)
+        }
+        // 開いた直後の読み込みが終わったら、それより後の更新では位置を動かさない
+        defer { if !state.isLoading, !posts.isEmpty { openedAt = nil } }
+        guard !state.posts.isEmpty, state.posts != posts || state.style != style else { return }
+
+        let isFirst = posts.isEmpty
+        let isAppend = !isFirst && state.style == style && state.posts.starts(with: posts)
+        let isUnmoved = openedAt == clip.bounds.minY
+        let anchor = isFirst ? nil : topPost()
+        let added = state.posts.count != posts.count
+        // 線は、開いた時点か増えた時点の位置から動かさない
+        let newDivider = added ? state.firstUnread.flatMap { $0 > 1 ? $0 : nil } ?? divider : divider
+        closePopover()
+        style = state.style
+
+        if isAppend {
+            removeDivider()
+            let start = text.textStorage!.length
+            let rendered = PostRenderer.render(Array(state.posts[posts.count...]), style: state.style)
+            replace(NSRange(location: start, length: 0), with: rendered.text)
+            ranges.merge(rendered.ranges.mapValues { NSRange(location: $0.location + start, length: $0.length) }) { $1 }
+        } else {
+            let rendered = PostRenderer.render(state.posts, style: state.style)
+            replace(NSRange(location: 0, length: text.textStorage!.length), with: rendered.text)
+            ranges = rendered.ranges
+            divider = nil
+        }
+        posts = state.posts
+        insertDivider(before: newDivider)
+        finishLayout()
+
+        if isFirst {
+            scrollTo(divider == nil ? 0 : dividerTop())
+            openedAt = clip.bounds.minY
+        } else if isUnmoved, added, divider != nil {
+            scrollTo(dividerTop())
+            openedAt = nil
+        } else {
+            restore(anchor)
+        }
+        scheduleRead()
+    }
+
+    private func replace(_ range: NSRange, with string: NSAttributedString) {
+        text.textContentStorage!.performEditingTransaction {
+            text.textStorage!.replaceCharacters(in: range, with: string)
+        }
+    }
+
+    private func insertDivider(before number: Int?) {
+        guard let number, let at = ranges[number]?.location, let style else { return }
+        let line = PostRenderer.divider(style: style)
+        replace(NSRange(location: at, length: 0), with: line)
+        shift(from: number, by: line.length)
+        divider = number
+    }
+
+    private func removeDivider() {
+        guard let number = divider, let at = ranges[number]?.location, let style else { return }
+        let length = PostRenderer.divider(style: style).length
+        replace(NSRange(location: at - length, length: length), with: NSAttributedString())
+        shift(from: number, by: -length)
+        divider = nil
+    }
+
+    private func shift(from number: Int, by length: Int) {
+        for (key, range) in ranges where key >= number {
+            ranges[key] = NSRange(location: range.location + length, length: range.length)
+        }
+    }
+
+    // TextKit 2 は画面外の高さが見積もりなので、全体を配置して位置を確かなものにする
+    private func finishLayout() {
+        layout.ensureLayout(for: layout.documentRange)
+        // sizeToFit は内容が増えても高さが追いつかないことがある
+        let height = layout.usageBoundsForTextContainer.maxY + Self.inset.height * 2
+        text.setFrameSize(NSSize(width: text.frame.width, height: max(height, clip.bounds.height)))
+        placeHighlight()
+    }
+
+    func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation,
+                           in textElement: NSTextElement) -> NSTextLayoutFragment {
+        let string = (textElement as? NSTextParagraph)?.attributedString
+        let isDivider = (string?.length ?? 0) > 0 && string?.attribute(.postDivider, at: 0, effectiveRange: nil) != nil
+        let type = isDivider ? DividerFragment.self : NSTextLayoutFragment.self
+        return type.init(textElement: textElement, range: textElement.elementRange)
+    }
+
+    // MARK: - 位置
+
+    private func location(_ offset: Int) -> (any NSTextLocation)? {
+        layout.textContentManager?.location(layout.documentRange.location, offsetBy: offset)
+    }
+
+    private func offset(_ location: any NSTextLocation) -> Int {
+        layout.textContentManager!.offset(from: layout.documentRange.location, to: location)
+    }
+
+    /// `offset` から始まる段落の最初の行の上端（本文の座標）
+    private func lineTop(_ offset: Int) -> CGFloat? {
+        guard let location = location(offset), let fragment = layout.textLayoutFragment(for: location),
+              let line = fragment.textLineFragments.first
+        else { return nil }
+        return fragment.layoutFragmentFrame.minY + line.typographicBounds.minY + text.textContainerOrigin.y
+    }
+
+    func top(of number: Int) -> CGFloat? {
+        ranges[number].flatMap { lineTop($0.location) }
+    }
+
+    private func dividerTop() -> CGFloat {
+        guard let number = divider, let at = ranges[number]?.location, let style,
+              let top = lineTop(at - PostRenderer.divider(style: style).length)
+        else { return 0 }
+        // 直前のレスの終わりが少し見えるようにする
+        return top - 48
+    }
+
+    private func scrollTo(_ y: CGFloat) {
+        let limit = max(0, text.frame.height - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: 0, y: min(max(0, y), limit)))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func fragment(atY y: CGFloat) -> NSTextLayoutFragment? {
+        layout.textLayoutFragment(for: CGPoint(x: 1, y: max(0, y - text.textContainerOrigin.y)))
+    }
+
+    private func topPost() -> Anchor? {
+        guard clip.bounds.minY > 0, let fragment = fragment(atY: clip.bounds.minY) else { return nil }
+        let at = offset(fragment.rangeInElement.location)
+        // 境目の線が先頭なら、次のレスを基準にする
+        guard let number = ranges.filter({ NSMaxRange($0.value) > at }).keys.min(), let top = top(of: number) else { return nil }
+        return (number, top - clip.bounds.minY)
+    }
+
+    private func restore(_ anchor: Anchor?) {
+        if let anchor, let top = top(of: anchor.number) { scrollTo(top - anchor.gap) }
+    }
+
+    // MARK: - 既読
+
+    @objc private func scrolled() {
+        closePopover()
+        scheduleRead()
+    }
+
+    private func scheduleRead() {
+        readTask?.cancel()
+        readTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            // 別のスレに切り替わっていれば、番号を渡さない
+            guard !Task.isCancelled, let self, model.thread?.id == shownID, let number = lastVisiblePost() else { return }
+            model.markRead(upTo: number)
+        }
+    }
+
+    /// 番号の行が画面に見えているレスのうち、最大の番号
+    func lastVisiblePost() -> Int? {
+        let visible = clip.bounds
+        guard visible.height > 0, let first = fragment(atY: visible.minY) else { return nil }
+        var last: Int?
+        layout.enumerateTextLayoutFragments(from: first.rangeInElement.location) { fragment in
+            let origin = self.text.textContainerOrigin.y + fragment.layoutFragmentFrame.minY
+            guard origin < visible.maxY else { return false }
+            let at = self.offset(fragment.rangeInElement.location)
+            if at < self.text.textStorage!.length,
+               let number = self.text.textStorage!.attribute(.postNumber, at: at, effectiveRange: nil) as? Int,
+               let line = fragment.textLineFragments.first?.typographicBounds,
+               origin + line.maxY > visible.minY, origin + line.minY < visible.maxY {
+                last = number
+            }
+            return true
+        }
+        return last
+    }
+
+    // MARK: - 操作
+
+    func select(post: Int) {
+        guard ranges[post] != nil, let top = top(of: post) else { return }
+        selectedPost = post
+        placeHighlight()
+        if top < clip.bounds.minY || top > clip.bounds.maxY - 40 { scrollTo(top - Self.inset.height) }
+    }
+
+    func jumpToFirstUnread() {
+        if divider != nil { scrollTo(dividerTop()) }
+    }
+
+    /// 選んでいるレスの `>>1` の先を出す
+    func showReferences() {
+        guard let number = selectedPost, let range = ranges[number] else { return }
+        var targets: [ClosedRange<Int>] = []
+        var first: NSRange?
+        text.textStorage!.enumerateAttribute(.postAnchor, in: range) { value, found, _ in
+            guard let value = value as? ClosedRange<Int> else { return }
+            targets.append(value)
+            first = first ?? found
+        }
+        guard let first else { return }
+        // 選んだ後にスクロールして画面の外にあれば、戻してから出す
+        if let rect = rects(first).first, !clip.bounds.intersects(rect) { scrollTo(rect.minY - Self.inset.height) }
+        showPopover(targets, at: first)
+    }
+
+    private func placeHighlight() {
+        guard let number = selectedPost, let range = ranges[number], let top = top(of: number),
+              let bottom = rects(NSRange(location: range.location, length: range.length - 1)).map(\.maxY).max()
+        else {
+            highlight.isHidden = true
+            return
+        }
+        highlight.frame = NSRect(x: Self.inset.width - 10, y: top - 6,
+                                 width: (text.textContainer?.size.width ?? 0) + 20, height: bottom - top + 12)
+        highlight.isHidden = false
+    }
+
+    /// 文字の範囲が画面で占める四角（本文の座標）
+    func rects(_ range: NSRange) -> [NSRect] {
+        guard let start = location(range.location), let end = location(NSMaxRange(range)),
+              let textRange = NSTextRange(location: start, end: end)
+        else { return [] }
+        var rects: [NSRect] = []
+        let origin = text.textContainerOrigin
+        layout.enumerateTextSegments(in: textRange, type: .standard) { _, rect, _, _ in
+            rects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
+            return true
+        }
+        return rects
+    }
+
+    // MARK: - リンクとポップアップ
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        let attributes = text.textStorage!.attributes(at: charIndex, effectiveRange: nil)
+        if let anchor = attributes[.postAnchor] as? ClosedRange<Int> {
+            if let top = top(of: anchor.lowerBound) { scrollTo(top - Self.inset.height) }
+        } else if let thread = attributes[.postThread] as? ThreadLink {
+            Task.immediate { await model.open(thread) }
+        } else if let url = attributes[.postLink] as? URL, ["http", "https"].contains(url.scheme?.lowercased()) {
+            openURL(url)
+        }
+        return true
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hover(at: text.convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hovered != nil { closePopover() }
+    }
+
+    func hover(at point: NSPoint) {
+        let index = text.characterIndexForInsertion(at: point)
+        for at in [index, index - 1] where at >= 0 && at < text.textStorage!.length {
+            var range = NSRange()
+            guard let anchor = text.textStorage!.attribute(.postAnchor, at: at, effectiveRange: &range) as? ClosedRange<Int>,
+                  rects(range).contains(where: { $0.contains(point) })
+            else { continue }
+            if hovered != range {
+                showPopover([anchor], at: range)
+                hovered = popover == nil ? nil : range
+            }
+            return
+        }
+        if hovered != nil { closePopover() }
+    }
+
+    private func showPopover(_ targets: [ClosedRange<Int>], at range: NSRange) {
+        closePopover()
+        guard let style, let anchor = rects(range).first else { return }
+        // 範囲は大きな数も書けるので、あるレスの側から数える
+        let found = posts.filter { post in targets.contains { $0.contains(post.number) } }
+        guard !found.isEmpty else { return }
+        let line = view.convert(anchor, from: text)
+        let area = view.convert(scroll.bounds, from: scroll)
+        let popover = PostPopover(posts: found, style: style, width: min(420, area.width - 16))
+        let below = line.minY - area.minY - 12, above = area.maxY - line.maxY - 12
+        let wanted = min(popover.fittingHeight, area.height * 0.6)
+        // 下に入らず、上のほうが広ければ上に出す。元の行は隠さない
+        let isBelow = wanted <= below || below >= above
+        let height = min(wanted, isBelow ? below : above)
+        popover.frame = NSRect(x: max(area.minX + 8, min(line.minX, area.maxX - popover.frame.width - 8)),
+                               y: isBelow ? line.minY - 6 - height : line.maxY + 6,
+                               width: popover.frame.width, height: height)
+        view.addSubview(popover)
+        self.popover = popover
+        escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53, event.window === self?.view.window else { return event }
+            self?.closePopover()
+            return nil
+        }
+    }
+
+    func closePopover() {
+        hovered = nil
+        popover?.removeFromSuperview()
+        popover = nil
+        if let escMonitor { NSEvent.removeMonitor(escMonitor) }
+        escMonitor = nil
+    }
+
+    // MARK: - VoiceOver
+
+    func rotor(_ rotor: NSAccessibilityCustomRotor,
+               resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
+        let current = parameters.currentItem.map(\.targetRange).flatMap { $0.location == NSNotFound ? nil : $0.location }
+        let sorted = ranges.sorted { $0.key < $1.key }
+        let next = parameters.searchDirection == .next
+            ? sorted.first { current == nil || $0.value.location > current! }
+            : sorted.last { current == nil || $0.value.location < current! }
+        guard let next else { return nil }
+        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: text)
+        result.targetRange = next.value
+        result.customLabel = (text.string as NSString).substring(with: (text.string as NSString)
+            .paragraphRange(for: NSRange(location: next.value.location, length: 0)))
+            .trimmingCharacters(in: .newlines)
+        return result
+    }
+
+    // MARK: - 知らせ
 
     @objc private func retry() {
         Task { await model.retry() }

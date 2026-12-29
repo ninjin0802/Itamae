@@ -513,6 +513,19 @@ private func dat(_ title: String, _ count: Int) -> String {
         #expect(model.thread?.posts.count == 2)
     }
 
+    @Test func 本文のスレへのリンクは板一覧のサーバー名で開きなければリンクのまま() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.transport.set(menuURL, menu("board"))
+        await f.transport.set(datURL(a), dat("A", 1))
+        let model = f.model()
+        await model.start()
+        await model.open(ThreadLink(host: "old.5ch.io", id: a))
+        #expect(model.thread?.host == "egg.5ch.io")
+        let unknown = ThreadID(board: "none", key: "1700000001")!
+        await model.open(ThreadLink(host: "old.5ch.io", id: unknown))
+        #expect(await f.transport.requests.last == "https://old.5ch.io/none/dat/1700000001.dat")
+    }
+
     @Test func 知らせは閉じられ通信の失敗だけ再読み込みできる() async {
         let f = Fixture(); defer { f.clean() }
         let model = f.model()
