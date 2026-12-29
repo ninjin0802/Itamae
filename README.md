@@ -29,9 +29,9 @@ macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 ### 軽い
 
-作り物の 1000 レスのスレを開いて測ると、メモリは 62MB でした。上限の目標は 300MB です。
+作り物の 1000 レスのスレを開いて測ると、メモリは 114MB でした。上限の目標は 300MB です。
 
-<sub>2026-12-29 の実測。Apple M5、macOS 27.3.1、リリース用ビルド、<code>footprint</code> の 3 回の中央値。使い方によって増えます。</sub>
+<sub>2026-12-30 の実測。作り物の 1000 レスのスレ 1 つ、Apple M5、macOS 27.3.1、リリース用ビルド、裏に開いたウインドウで <code>footprint</code> の 3 回の中央値。前に見えているウインドウでは増える可能性があります。使い方によっても増えます。</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/feature-lightweight-dark.png">
