@@ -30,8 +30,16 @@ public enum PostBody {
 
     /// 空白と改行を除いて、送った本文とレスの本文が同じか
     public static func isSameText(_ message: String, _ rawBody: String) -> Bool {
-        func bare(_ string: String) -> [Unicode.Scalar] { string.unicodeScalars.filter { !$0.properties.isWhitespace } }
-        return bare(CP932.delivered(message)) == bare(plainText(rawBody))
+        bare(CP932.delivered(message)) == bare(plainText(rawBody))
+    }
+
+    /// 空白を除いて、送った題名とスレ一覧の題名が同じか
+    public static func isSameTitle(_ subject: String, _ title: String) -> Bool {
+        bare(CP932.delivered(subject)) == bare(title)
+    }
+
+    private static func bare(_ string: String) -> [Unicode.Scalar] {
+        string.unicodeScalars.filter { !$0.properties.isWhitespace }
     }
 
     public static func parse(_ rawBody: String) -> [PostSegment] {

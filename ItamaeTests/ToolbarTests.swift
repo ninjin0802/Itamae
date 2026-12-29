@@ -55,6 +55,24 @@ import Testing
         #expect(!m.controller.posts.isComposeOpen)
     }
 
+    @Test func スレを立てるは板を選んでいるときだけ押せてシートを1つ開く() async throws {
+        let m = Main(); defer { m.clean() }
+        var presented: [NewThreadSheet] = []
+        m.controller.presentSheet = { _, sheet in presented.append(sheet) }
+        let item = try m.item("newThread")
+        let entry = try #require(NSApp.mainMenu?.item(withTitle: "ファイル")?.submenu?.item(withTitle: "新しいスレを立てる…"))
+        #expect(item.label == "スレを立てる" && item.image != nil)
+        #expect(entry.keyEquivalent == "N" && entry.keyEquivalentModifierMask == .command)
+        #expect(!m.controller.validateToolbarItem(item) && !m.controller.validateMenuItem(entry))
+        await m.model.select(.board(Board(name: "板", host: host, directory: "soft")))
+        #expect(m.controller.validateToolbarItem(item) && m.controller.validateMenuItem(entry))
+        NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+        m.controller.openNewThread(nil)
+        #expect(presented.count == 1 && presented[0].board.directory == "soft")
+        presented[0].cancelOperation(nil)
+        #expect(m.controller.newThread == nil)
+    }
+
     @Test func 番号順とツリーはツールバーとメニューで切り替える() throws {
         let m = Main(); defer { m.clean() }
         let group = try #require(try m.item("mode") as? NSToolbarItemGroup)

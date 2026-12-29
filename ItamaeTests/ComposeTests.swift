@@ -689,3 +689,279 @@ private actor Server: HTTPTransport {
         #expect(next.ownPosts == [2])
     }
 }
+
+// MARK: - スレ立て
+
+private let board = Board(name: "板", host: listHost, directory: "soft")
+private let other = Board(name: "別の板", host: listHost, directory: "news")
+private let boardURL = "https://egg.5ch.io/soft/"
+private let subjectURL = "https://egg.5ch.io/soft/subject.txt"
+private let made = ThreadID(board: "soft", key: "1800000005")!
+private let createForm = """
+<form method="POST" action="/test/bbs.cgi"><input name="subject"><input type="hidden" name="bbs" value="soft">
+<input type="hidden" name="time" value="1"><input type="submit" name="submit" value="新規スレッド作成"></form>
+"""
+private let createConfirm = """
+<title>■ 書き込み確認 ■</title><body>投稿確認<form method="POST" action="../test/bbs.cgi">
+<input type="hidden" name="subject" value="新しい題"><input type="hidden" name="bbs" value="soft">
+<input type="submit" name="submit" value="新規スレッド作成"></form></body>
+"""
+private let notFound = "スレを立てました。一覧から開いてください"
+
+private func subjects(_ rows: [(String, String)]) -> String {
+    rows.map { "\($0.0).dat<>\($0.1) (1)\n" }.joined()
+}
+
+/// 板を選び、下書きを書いて、立てたスレが読めるようにする
+@MainActor private func creationFixture(place: String? = "soft/1800000005", first: String = "本文") async -> Fixture {
+    let f = Fixture()
+    await f.server.set(boardURL, createForm)
+    await f.server.set(postURL, success)
+    if let place { await f.server.setHeaders(postURL, ["X-PostPlace": place]) }
+    await f.server.set(subjectURL, subjects([("1700000001", "新しい題")]))
+    await f.server.set("https://egg.5ch.io/news/subject.txt", subjects([("1700000009", "別")]))
+    await f.server.set(datURL(made), "name<><>date<> \(first) <>新しい題\n")
+    await f.model.select(.board(board))
+    f.model.setThreadDraft(ThreadDraft(subject: "新しい題", name: "名", mail: "sage", message: "本文"), for: board)
+    f.now += 11
+    return f
+}
+
+extension Server {
+    var listCount: Int { requests.count { $0.url!.absoluteString == subjectURL } }
+}
+
+@MainActor struct ThreadCreationTests {
+    private let left = ThreadDraft(subject: "", name: "名", mail: "sage", message: "")
+
+    @Test func X_PostPlaceのスレを開き1に印を付け題名と本文だけを消す() async throws {
+        let f = await creationFixture(); defer { f.clean() }
+        await f.model.createThread(on: board)
+        #expect(f.model.creation(for: board) == .idle && f.model.thread?.id == made)
+        #expect(f.model.ownPosts == [1])
+        #expect(f.model.threadDraft(for: board) == left)
+        #expect(await f.server.posts.count == 1)
+        #expect(await f.server.listCount == 1)
+        #expect(try StateStore(directory: f.folder).load().threads[made.storageKey]?.mine == [1])
+    }
+
+    @Test func 本文が違えば印を付けない() async {
+        let f = await creationFixture(first: "他の本文"); defer { f.clean() }
+        await f.model.createThread(on: board)
+        #expect(f.model.thread?.id == made && f.model.ownPosts == [])
+    }
+
+    @Test func 別の板へ移っていたら開かない() async {
+        let f = await creationFixture(); defer { f.clean() }
+        await f.server.hold(postURL)
+        let task = Task { await f.model.createThread(on: board) }
+        await f.server.waitFor(postURL)
+        await f.model.select(.board(other))
+        #expect(f.model.creation(for: other) == .idle && f.model.creation(for: board) == .sending)
+        await f.server.release(postURL)
+        await task.value
+        #expect(f.model.thread == nil && f.model.selection == .board(other))
+        #expect(f.model.notice == "板に\(notFound)")
+    }
+
+    @Test(arguments: [nil, "news/1800000005", "soft/x"]) func 場所が分からなければ一覧を1回更新して開く(place: String?) async {
+        let f = await creationFixture(place: place); defer { f.clean() }
+        // 前からある同じ題名、送る前に立った他人の同じ題名、別の題名は選ばない
+        await f.server.set(subjectURL, subjects([("1700000001", "新しい題"), ("1799999000", "新しい題"),
+                                                 ("1800000006", "違う"), ("1800000005", "新しい 題")]))
+        await f.model.createThread(on: board)
+        #expect(f.model.thread?.id == made && f.model.ownPosts == [1])
+        #expect(await f.server.listCount == 2)
+    }
+
+    @Test(arguments: [[("1800000005", "新しい題"), ("1800000006", "新しい題")], [("1800000006", "違う")]])
+    func 一つに決まらなければ開かずに知らせる(rows: [(String, String)]) async {
+        let f = await creationFixture(place: nil); defer { f.clean() }
+        await f.server.set(subjectURL, subjects(rows))
+        await f.model.createThread(on: board)
+        #expect(f.model.thread == nil && f.model.notice == notFound)
+        #expect(f.model.threadDraft(for: board) == left)
+        #expect(await f.server.listCount == 2)
+    }
+
+    @Test func 一覧の更新は10秒の間隔を守る() async {
+        let f = await creationFixture(place: nil); defer { f.clean() }
+        f.now -= 8
+        await f.model.createThread(on: board)
+        #expect(f.slept.count == 1 && f.slept[0] >= .seconds(7) && f.slept[0] < .seconds(8))
+        #expect(await f.server.listCount == 2)
+    }
+
+    @Test func 失敗と不明では下書きが残り自動で送り直さない() async {
+        let f = await creationFixture(); defer { f.clean() }
+        let draft = f.model.threadDraft(for: board)
+        await f.server.set(postURL, failure)
+        await f.model.createThread(on: board)
+        #expect(f.model.creation(for: board) == .failed("ＥＲＲＯＲ：本文が長すぎます！\n<b>"))
+        await f.server.set(postURL, "<title>?</title>")
+        await f.model.createThread(on: board)
+        #expect(f.model.creation(for: board) == .unknown)
+        #expect(f.model.threadDraft(for: board) == draft && f.model.thread == nil)
+        #expect(await f.server.posts.count == 2)
+    }
+
+    @Test func 送る前の失敗は送らず理由を出す() async {
+        let f = await creationFixture(); defer { f.clean() }
+        await f.server.set(boardURL, form(a))
+        await f.model.createThread(on: board)
+        #expect(f.model.creation(for: board) == .failed("スレ立てのフォームが見つかりません"))
+        #expect(await f.server.posts.isEmpty)
+    }
+
+    @Test(arguments: [("", "本文"), (" 　\n", "本文"), ("題", ""), ("題", " \n")])
+    func 題名か本文が空白だけなら送らない(subject: String, message: String) async {
+        let f = await creationFixture(); defer { f.clean() }
+        f.model.setThreadDraft(ThreadDraft(subject: subject, name: "", mail: "", message: message), for: board)
+        await f.model.createThread(on: board)
+        #expect(f.model.creation(for: board) == .idle)
+        #expect(await f.server.requests.count == 1)
+    }
+
+    @Test func 送信中と確認の間は送り直さず下書きは保存してある() async throws {
+        let f = await creationFixture(); defer { f.clean() }
+        await f.server.set(postURL, createConfirm)
+        await f.server.hold(postURL)
+        let task = Task { await f.model.createThread(on: board) }
+        await f.server.waitFor(postURL)
+        #expect(try StateStore(directory: f.folder).load().threadDrafts["soft"]?.subject == "新しい題")
+        await f.model.createThread(on: board)
+        await f.model.confirmThread(on: board)
+        f.model.cancelThread(on: board)
+        #expect(f.model.creation(for: board) == .sending)
+        await f.server.release(postURL)
+        await task.value
+        guard case .confirm = f.model.creation(for: board) else { Issue.record("確認にならない"); return }
+        await f.model.createThread(on: board)
+        #expect(await f.server.posts.count == 1)
+
+        f.model.cancelThread(on: board)
+        #expect(f.model.creation(for: board) == .idle)
+        await f.model.confirmThread(on: board)
+        #expect(await f.server.posts.count == 1)
+
+        await f.model.createThread(on: board)
+        await f.server.set(postURL, success)
+        await f.model.confirmThread(on: board)
+        #expect(f.model.thread?.id == made && f.model.ownPosts == [1])
+        #expect(await f.server.posts.count == 3)
+    }
+}
+
+@MainActor struct NewThreadSheetTests {
+    @MainActor private final class Panel {
+        let f: Fixture
+        let sheet: NewThreadSheet
+        var confirms: [ConfirmSheet] = []
+        var announced: [String] = []
+        var opened: [URL] = []
+        var closed = 0
+
+        init(_ f: Fixture) {
+            self.f = f
+            sheet = NewThreadSheet(model: f.model, board: board)
+            sheet.present = { [weak self] _, confirm in self?.confirms.append(confirm) }
+            sheet.announce = { [weak self] in self?.announced.append($0) }
+            sheet.openURL = { [weak self] in self?.opened.append($0) }
+            sheet.onClose = { [weak self] in self?.closed += 1 }
+        }
+
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(condition())
+        }
+
+        func key(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                          windowNumber: sheet.windowNumber, context: nil, characters: characters,
+                                          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        }
+    }
+
+    @Test func 板の名前と下書きを出しEscで閉じても下書きは残る() async throws {
+        let p = Panel(await creationFixture()); defer { p.f.clean() }
+        #expect(p.sheet.heading.stringValue == "板")
+        #expect(p.sheet.subjectField.stringValue == "新しい題" && p.sheet.body.string == "本文")
+        #expect(p.sheet.nameField.stringValue == "名" && p.sheet.mailField.stringValue == "sage")
+        #expect(!p.sheet.body.isRichText && !p.sheet.body.importsGraphics)
+        #expect(p.sheet.subjectField.accessibilityLabel() == "題名" && p.sheet.body.accessibilityLabel() == "本文")
+        p.sheet.rulesButton.performClick(nil)
+        #expect(p.opened.map(\.absoluteString) == [boardURL])
+
+        p.sheet.subjectField.stringValue = "書き直した題"
+        p.sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: p.sheet.subjectField))
+        p.sheet.makeFirstResponder(p.sheet.body)
+        p.sheet.body.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(p.closed == 1 && p.f.model.threadDraft(for: board).subject == "書き直した題")
+    }
+
+    @Test func Returnでは送らず変換中と空白だけのときも送らない() async throws {
+        let p = Panel(await creationFixture()); defer { p.f.clean() }
+        p.sheet.makeFirstResponder(p.sheet.subjectField)
+        _ = p.sheet.performKeyEquivalent(with: try p.key("\r", 36))
+        #expect(p.f.model.creation(for: board) == .idle)
+
+        p.sheet.makeFirstResponder(p.sheet.body)
+        p.sheet.body.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0),
+                                   replacementRange: NSRange(location: NSNotFound, length: 0))
+        _ = p.sheet.performKeyEquivalent(with: try p.key("\r", 36, .command))
+        #expect(!p.sheet.canSend && p.f.model.creation(for: board) == .idle)
+        p.sheet.body.unmarkText()
+
+        p.sheet.subjectField.stringValue = " "
+        p.sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: p.sheet.subjectField))
+        #expect(!p.sheet.sendButton.isEnabled && p.sheet.sendButton.accessibilityHelp() == "題名を入力してください")
+        #expect(await p.f.server.posts.isEmpty)
+    }
+
+    @Test func コマンドReturnで送り送信中は閉じられず成功で閉じる() async throws {
+        let p = Panel(await creationFixture()); defer { p.f.clean() }
+        await p.f.server.hold(postURL)
+        #expect(p.sheet.performKeyEquivalent(with: try p.key("\r", 36, .command)))
+        await p.f.server.waitFor(postURL)
+        #expect(!p.sheet.sendButton.isEnabled && !p.sheet.closeButton.isEnabled)
+        #expect(!p.sheet.subjectField.isEditable && !p.sheet.body.isEditable)
+        #expect(p.sheet.status.string == "送信中…")
+        p.sheet.cancelOperation(nil)
+        p.sheet.submit()
+        #expect(p.closed == 0)
+        await p.f.server.release(postURL)
+        try await p.wait { p.closed == 1 }
+        #expect(await p.f.server.posts.count == 1)
+        #expect(p.announced == ["送信中…", "スレを立てました"])
+    }
+
+    @Test func 失敗と不明はシートに出して閉じない() async throws {
+        let p = Panel(await creationFixture()); defer { p.f.clean() }
+        await p.f.server.set(postURL, failure)
+        p.sheet.submit()
+        let reason = "ＥＲＲＯＲ：本文が長すぎます！\n<b>"
+        try await p.wait { p.sheet.status.string == reason }
+        #expect(p.sheet.status.isSelectable && !p.sheet.status.isEditable && p.sheet.body.isEditable)
+        await p.f.server.set(postURL, "<title>?</title>")
+        p.sheet.submit()
+        try await p.wait { p.sheet.status.string == "スレを立てられたか分かりません。一覧を更新して確かめてください。" }
+        #expect(p.closed == 0)
+    }
+
+    @Test func 確認はやめるが既定で同意したときだけ立てる() async throws {
+        let p = Panel(await creationFixture()); defer { p.f.clean() }
+        await p.f.server.set(postURL, createConfirm)
+        p.sheet.submit()
+        try await p.wait { p.confirms.count == 1 }
+        #expect(p.confirms[0].agreeButton.title == "同意してスレを立てる" && p.confirms[0].cancelButton.title == "やめる")
+        p.confirms[0].cancelButton.performClick(nil)
+        #expect(p.f.model.creation(for: board) == .idle && p.closed == 0)
+
+        p.sheet.submit()
+        try await p.wait { p.confirms.count == 2 }
+        await p.f.server.set(postURL, success)
+        p.confirms[1].agreeButton.performClick(nil)
+        try await p.wait { p.closed == 1 }
+        #expect(await p.f.server.posts.count == 3)
+    }
+}

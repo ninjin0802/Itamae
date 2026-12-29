@@ -18,22 +18,31 @@ public struct PostForm: Hashable, Sendable {
         self.fields = fields
     }
 
-    /// 書き込みの送信先を持つ最初のフォームを読む
-    public static func parse(_ data: Data, pageURL: URL) -> PostForm? {
+    /// 書き込みの送信先を持つフォームのうち、`accept` が選ぶ最初のものを読む。`inputs` は入力欄の名前
+    public static func parse(_ data: Data, pageURL: URL,
+                             where accept: (PostForm, _ inputs: Set<String>) -> Bool = { _, _ in true }) -> PostForm? {
         var action: URL?
         var fields: [Field] = []
+        var inputs: Set<String> = []
         var hasSubmit = false
+        func accepted() -> PostForm? {
+            action.map { PostForm(action: $0, fields: fields) }.flatMap { accept($0, inputs) ? $0 : nil }
+        }
         for match in CP932.decode(data).matches(of: htmlToken) {
             guard let name = match.3?.lowercased() else { continue }
             let closing = match.2 == "/"
             if name == "form" {
-                if action != nil, closing { break }
+                if action != nil, closing {
+                    if let form = accepted() { return form }
+                    (action, fields, inputs, hasSubmit) = (nil, [], [], false)
+                }
                 if action == nil, !closing, let value = attributes(match.4 ?? "")["action"],
                    let url = URL(string: value, relativeTo: pageURL)?.absoluteURL, isPostAddress(url) {
                     action = url
                 }
             } else if name == "input", action != nil {
                 let input = attributes(match.4 ?? "")
+                if let key = input["name"] { inputs.insert(key) }
                 let type = input["type"]?.lowercased()
                 guard type == "hidden" || type == "submit", let key = input["name"], input["disabled"] == nil else { continue }
                 if type == "submit" {
@@ -44,8 +53,10 @@ public struct PostForm: Hashable, Sendable {
                 fields.append(Field(name: key, value: input["value"] ?? ""))
             }
         }
-        return action.map { PostForm(action: $0, fields: fields) }
+        return accepted()
     }
+
+    func values(_ name: String) -> [String] { fields.filter { $0.name == name }.map(\.value) }
 
     static func isPostAddress(_ url: URL) -> Bool {
         url.scheme == "https" && isAllowedHost(url.host() ?? "") && url.path == "/test/bbs.cgi"

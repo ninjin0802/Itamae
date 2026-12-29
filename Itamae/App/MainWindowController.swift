@@ -13,6 +13,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         static let mode = NSToolbarItem.Identifier("mode")
         static let autoRefresh = NSToolbarItem.Identifier("autoRefresh")
         static let autoScroll = NSToolbarItem.Identifier("autoScroll")
+        static let newThread = NSToolbarItem.Identifier("newThread")
     }
 
     private static let treeReason = "ツリー表示では新着が途中に入るため、自動スクロールは使えません"
@@ -25,6 +26,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     let sidebar: SidebarViewController
     let threadList: ThreadListViewController
     let posts: PostsViewController
+    private(set) var newThread: NewThreadSheet?
+    var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
     private let progress = NSToolbarItem(itemIdentifier: Item.progress)
     private let autoRefresh: AutoRefresh
     private let refreshButton = NSButton()
@@ -147,8 +150,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.search, Item.posts, .flexibleSpace, Item.progress, Item.autoRefresh, Item.autoScroll,
-         Item.mode, Item.compose]
+        [.sidebarTrackingSeparator, Item.sort, Item.newThread, Item.search, Item.posts, .flexibleSpace, Item.progress,
+         Item.autoRefresh, Item.autoScroll, Item.mode, Item.compose]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -170,6 +173,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
                 entry.tag = index
             }
             item.menu = menu
+            return item
+        case Item.newThread:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "スレを立てる"
+            item.toolTip = "スレを立てる（⇧⌘N）"
+            item.image = NSImage(systemSymbolName: "plus.bubble", accessibilityDescription: "スレを立てる")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(openNewThread(_:))
             return item
         case Item.search:
             let item = NSSearchToolbarItem(itemIdentifier: identifier)
@@ -255,6 +267,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         posts.openCompose()
     }
 
+    private var canOpenNewThread: Bool {
+        if case .board = model.selection { window?.attachedSheet == nil } else { false }
+    }
+
+    @objc func openNewThread(_ sender: Any?) {
+        guard case .board(let board) = model.selection, newThread == nil, let window else { return }
+        let sheet = NewThreadSheet(model: model, board: board)
+        sheet.onClose = { [weak self] in self?.newThread = nil }
+        newThread = sheet
+        presentSheet(window, sheet)
+    }
+
     @objc private func toggleCompose(_ sender: Any?) {
         if posts.isComposeOpen { posts.closeCompose() } else { posts.openCompose() }
     }
@@ -264,11 +288,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        item.itemIdentifier != Item.compose || model.thread != nil
+        if item.itemIdentifier == Item.newThread { return canOpenNewThread }
+        return item.itemIdentifier != Item.compose || model.thread != nil
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
+        if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }
         if item.action == #selector(toggleTree(_:)) { item.state = preferences.showsTree ? .on : .off }
         if item.action == #selector(toggleAutoRefresh(_:)) { item.state = preferences.autoRefresh ? .on : .off }
         if item.action == #selector(toggleAutoScroll(_:)) {
