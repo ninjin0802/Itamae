@@ -202,17 +202,23 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
     }
 
     /// スレと一覧の両方が、通信が切れて止まった状態
-    private func stoppedBoth() async throws -> (Screen, thread: Timed, list: Timed) {
+    private func stoppedBoth(threadStatus: Int? = nil) async throws -> (Screen, thread: Timed, list: Timed) {
         let s = Screen()
         let thread = Timed(screen: s), list = Timed(list: true, screen: s)
         try await list.select()
         try await thread.open()
         await s.transport.remove(listURL(soft))
-        await s.transport.remove(datURL(viewA))
+        if let threadStatus {
+            await s.transport.setStatus(datURL(viewA), threadStatus)
+        } else {
+            await s.transport.remove(datURL(viewA))
+        }
         for _ in 0..<3 { try await list.fire() }
         for _ in 0..<3 { try await thread.fire() }
         #expect(thread.isIdle && list.isIdle)
-        #expect(s.model.notice == "スレとスレ一覧の自動更新を止めました。インターネットに接続できません" && s.model.canRetry)
+        if threadStatus == nil {
+            #expect(s.model.notice == "スレとスレ一覧の自動更新を止めました。インターネットに接続できません" && s.model.canRetry)
+        }
         s.now += 300
         return (s, thread, list)
     }
@@ -251,6 +257,38 @@ private func subjects(_ count: Int) -> String { subjects(Array(1...count)) }
         #expect(s.model.notice == left)
         s.model.dismissNotice()
         #expect(s.model.notice == nil)
+    }
+
+    @Test func 片方が間隔待ちで断られても止まった知らせと再読み込みを残す() async throws {
+        let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
+        await s.model.refresh(list: true)
+        s.now += 4
+        await s.transport.set(datURL(viewA), dat(3))
+        await s.model.retry()
+        try await s.wait { !thread.isIdle }
+        #expect(s.model.notice == "スレ一覧の自動更新を止めました。インターネットに接続できません（あと 76 秒で更新できます）")
+        #expect(s.model.canRetry)
+        s.now += 100
+        await s.transport.set(listURL(soft), subjects(3))
+        await s.model.retry()
+        try await s.wait { !list.isIdle }
+        #expect(s.model.notice == nil)
+    }
+
+    @Test func 止まっていても板一覧の読み込み失敗を出す() async throws {
+        let (s, thread, list) = try await stoppedBoth(); defer { clean(thread, list) }
+        await s.model.start()
+        #expect(s.model.notice == "インターネットに接続できません" && s.model.canRetry)
+    }
+
+    @Test func 止まった理由は相手ごとに出す() async throws {
+        let (s, thread, list) = try await stoppedBoth(threadStatus: 503); defer { clean(thread, list) }
+        let threadText = "スレの自動更新を止めました。読み込めませんでした（503）"
+        #expect(s.model.notice == threadText + "。スレ一覧の自動更新を止めました。インターネットに接続できません")
+        // 後で止まった一覧の理由を、残ったスレに付けない
+        await s.transport.set(listURL(soft), subjects(3))
+        await s.model.refresh(list: true)
+        #expect(s.model.notice == threadText)
     }
 
     @Test func スレや板を切り替えたら前の相手の知らせを外す() async throws {

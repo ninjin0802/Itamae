@@ -92,14 +92,14 @@ enum PostingState: Equatable {
     private(set) var selection: SidebarItem? {
         didSet {
             if case .board(let old) = oldValue, Self.directory(selection) != old.directory,
-               stopped.contains(.list(old.directory)) {
-                stopped.remove(.list(old.directory))
+               stopped[.list(old.directory)] != nil {
+                stopped[.list(old.directory)] = nil
             }
         }
     }
     private(set) var thread: OpenThread? {
         didSet {
-            if let id = oldValue?.id, id != thread?.id, stopped.contains(.thread(id)) { stopped.remove(.thread(id)) }
+            if let id = oldValue?.id, id != thread?.id, stopped[.thread(id)] != nil { stopped[.thread(id)] = nil }
         }
     }
     static let tabLimit = 20
@@ -116,9 +116,10 @@ enum PostingState: Equatable {
         set { message = newValue }
     }
     private var message: String?
-    /// 自動更新が止まっている相手と、最後に止まった理由
-    private var stopped: Set<Request> = []
-    private var stoppedReason = ""
+    /// 自動更新が止まっている相手と、それぞれの理由
+    private var stopped: [Request: String] = [:] { didSet { stoppedWait = "" } }
+    /// 再読み込みが間隔待ちで断られたときに、止まっている知らせに添える
+    private var stoppedWait = ""
     /// 裏の取得中に頼まれたもの。値は手動の更新かどうか
     @ObservationIgnored private var requested: [Request: Bool] = [:]
     var filter = ""
@@ -234,32 +235,49 @@ enum PostingState: Equatable {
     var canRetry: Bool { notice != nil && (message == nil || message == failure?.message) }
 
     func dismissNotice() {
-        if message != nil { message = nil } else { stopped = [] }
+        if message != nil { message = nil } else { stopped = [:] }
     }
 
     private var stoppedNotice: String? {
-        guard !stopped.isEmpty else { return nil }
-        let hasThread = stopped.contains { if case .thread = $0 { true } else { false } }
-        let hasList = stopped.contains { if case .list = $0 { true } else { false } }
-        let name = hasThread && hasList ? "スレとスレ一覧" : hasThread ? "スレ" : "スレ一覧"
-        return "\(name)の自動更新を止めました。\(stoppedReason)"
+        var thread: String?, list: String?
+        for (request, reason) in stopped {
+            if case .thread = request { thread = reason } else { list = reason }
+        }
+        func text(_ name: String, _ reason: String) -> String { "\(name)の自動更新を止めました。\(reason)" }
+        let body: String
+        switch (thread, list) {
+        case (nil, nil): return nil
+        case (let thread?, nil): body = text("スレ", thread)
+        case (nil, let list?): body = text("スレ一覧", list)
+        case (let thread?, let list?):
+            body = thread == list ? text("スレとスレ一覧", thread) : text("スレ", thread) + "。" + text("スレ一覧", list)
+        }
+        return stoppedWait.isEmpty ? body : "\(body)（\(stoppedWait)）"
     }
 
     /// 失敗の知らせの相手と、自動更新が止まっている相手をすべて取り直す
     func retry() async {
-        var targets = stopped
+        var targets = Set(stopped.keys)
         if message != nil || stopped.isEmpty, let request = failure?.request { targets.insert(request) }
         guard !targets.isEmpty else { return }
         notice = nil
+        stoppedWait = ""
+        var wait: TimeInterval = 0
         if targets.contains(.menu) { await loadMenu() }
         if targets.contains(where: { if case .thread = $0 { true } else { false } }), let thread {
-            await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true)
+            wait = await loadThread(thread.id, host: thread.host, openedAt: now(), manual: true) ?? 0
         }
         if targets.contains(where: { if case .list = $0 { true } else { false } }), case .board(let board) = selection {
-            await loadList(board, manual: true)
+            wait = max(wait, await loadList(board, manual: true))
         }
-        // 止まったままの相手があれば、何が止まっているか分かる知らせに戻す
-        if let failure, stopped.contains(failure.request), message == failure.message { message = nil }
+        // 止まったままの相手があれば、残り秒数や失敗の知らせで隠さず、何が止まっているかと再読み込みを出す
+        guard !stopped.isEmpty else { return }
+        if wait > 0 {
+            message = nil
+            stoppedWait = Self.waitMessage(wait)
+        } else if let failure, stopped[failure.request] != nil, message == failure.message {
+            message = nil
+        }
     }
 
     // 起動時の保存データの知らせを消さないよう、ここでは notice を空にしない
@@ -482,8 +500,7 @@ enum PostingState: Equatable {
         } else {
             return
         }
-        stopped.insert(request)
-        stoppedReason = Self.message("読み込めませんでした", error)
+        stopped[request] = Self.message("読み込めませんでした", error)
         message = nil
     }
 
@@ -842,7 +859,7 @@ enum PostingState: Equatable {
             followServers()
         } catch {
             // 起動時の保存データの知らせは残す
-            if notice == nil { fail(.menu, error) }
+            if message == nil { fail(.menu, error) }
         }
     }
 
@@ -919,13 +936,13 @@ enum PostingState: Equatable {
             saveCache(data, "\(board.directory)/subject.txt")
             boardLists[board.directory] = (now(), Set(threads.map(\.id.key)))
             if isSelected {
-                if stopped.contains(request) { stopped.remove(request) }
+                if stopped[request] != nil { stopped[request] = nil }
                 let isAuto = quiet.contains(request)
                 // 勢いは時刻で変わるので数えない。並びだけの違いも変化にしない
                 let changed = Set(threads) != Set(listed)
                 // 差分がなければ、画面を描き直させない
                 if !isAuto || threads != listed { listed = threads }
-                if isAuto, failure?.request == request, notice == failure?.message { notice = nil }
+                if isAuto, failure?.request == request, message == failure?.message { message = nil }
                 didFetchList(changed, nil, isAuto)
             }
         } catch {
@@ -989,7 +1006,7 @@ enum PostingState: Equatable {
                 changed()
                 if isOpen {
                     thread?.isGone = false
-                    if notice == Self.goneNotice { notice = nil }
+                    if message == Self.goneNotice { message = nil }
                 }
             }
             switch result {
@@ -1026,10 +1043,10 @@ enum PostingState: Equatable {
                 report(log.posts, of: id, after: previous)
             }
             if isOpen {
-                if stopped.contains(request) { stopped.remove(request) }
+                if stopped[request] != nil { stopped[request] = nil }
                 let auto = quiet.contains(request)
                 // 自動の取得が成功したら、前の失敗の知らせは古い
-                if auto, failure?.request == request, notice == failure?.message { notice = nil }
+                if auto, failure?.request == request, message == failure?.message { message = nil }
                 didFetch(added, nil, auto)
             }
         } catch {
