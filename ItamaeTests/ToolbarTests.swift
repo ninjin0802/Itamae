@@ -76,6 +76,11 @@ import Testing
 }
 
 @MainActor @Suite(.serialized) struct ToolbarTests {
+    @Test func 出していないウインドウは既読を数えない側になる() {
+        let main = Main(); defer { main.clean() }
+        #expect(!main.posts.isWindowVisible())
+    }
+
     @Test func 書き込みボタンは開閉を切り替えスレがなければ押せない() async throws {
         let m = Main(); defer { m.clean() }
         let item = try m.item("compose")

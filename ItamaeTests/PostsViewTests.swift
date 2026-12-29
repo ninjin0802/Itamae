@@ -275,6 +275,20 @@ func dat(_ count: Int, _ body: (Int) -> String = { "本文\($0) <br> 2行目 <br
         #expect(s.readUpTo == 20)
     }
 
+    @Test func 見えていない間は既読を進めず見えたら数える() async throws {
+        let s = Screen(); defer { s.clean() }
+        await s.transport.set(datURL(viewA), dat(40))
+        var visible = false
+        s.controller.isWindowVisible = { visible }
+        s.controller.readWait = {}
+        try await s.open(viewA, count: 40)
+        await s.controller.readTask?.value
+        #expect(s.readUpTo == 0)
+        visible = true
+        s.controller.scheduleRead()
+        try await s.wait { s.readUpTo > 0 }
+    }
+
     @Test func 字体を変えても画面の先頭のレスを保つ() async throws {
         let s = Screen(); defer { s.clean() }
         await s.transport.set(datURL(viewA), dat(40))

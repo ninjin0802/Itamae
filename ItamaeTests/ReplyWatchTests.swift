@@ -109,6 +109,22 @@ private func replied(_ replies: Int) -> String { dat(1 + replies) { $0 == 1 ? "�
         #expect(w.bodies.last == "5: >>1 返信5")
     }
 
+    @Test func 時計が戻っても間隔より長く待たずまた調べる() async throws {
+        let w = try Watch([id(1): record()]); defer { w.clean() }
+        await w.transport.set(datURL(id(1)), replied(0))
+        await w.watch.check()
+        w.now -= 3600
+        w.watch.schedule()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(w.slept.last == 300)
+        w.now += 300
+        await w.watch.check()
+        // スレの間隔も戻った時計から数え直すので、10秒後に取れる
+        w.now += 10
+        await w.watch.check()
+        #expect(await w.transport.requests.count == 2)
+    }
+
     @Test func オフなら取りに行かない() async throws {
         let w = try Watch([id(1): record()]) { $0.notifiesReplies = false }
         defer { w.clean() }

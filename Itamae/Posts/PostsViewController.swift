@@ -293,6 +293,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     private var hovered: NSRange?
     private var escMonitor: Any?
     private(set) var readTask: Task<Void, Never>?
+    var isWindowVisible: () -> Bool = { true }
     var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
@@ -1341,12 +1342,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         view.window?.makeFirstResponder(text)
     }
 
-    private func scheduleRead() {
+    func scheduleRead() {
         readTask?.cancel()
         readTask = Task { [weak self, readWait] in
             await readWait()
             // 別のスレに切り替わっていれば、番号を渡さない
-            guard !Task.isCancelled, let self, model.thread?.id == shownID else { return }
+            guard !Task.isCancelled, let self, model.thread?.id == shownID, isWindowVisible() else { return }
             if isTree {
                 seen.formUnion(visiblePosts())
                 model.markRead(upTo: readThrough())

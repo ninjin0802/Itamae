@@ -108,6 +108,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             return true
         }
         autoRefresh.isWindowVisible = { [weak window] in window?.occlusionState.contains(.visible) == true }
+        posts.isWindowVisible = autoRefresh.isWindowVisible
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(screensDidSleep),
                               name: NSWorkspace.screensDidSleepNotification, object: nil)
@@ -181,9 +182,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         }
     }
 
+    /// 書き込めなかった内容を画面に出す。スレ立てはシートが開いたままなので、ここですることはない
+    func reveal(_ unsent: AppModel.Unsent) {
+        guard case .post(let id, let host) = unsent else { return }
+        Task.immediate {
+            if let index = model.tabs.firstIndex(where: { $0.id == id }) {
+                await model.selectTab(index)
+            } else {
+                await model.open(id, host: host, newTab: true)
+            }
+        }
+        // タブが上限で開けなければ、ほかのスレの欄は開かない
+        if model.thread?.id == id { posts.openCompose() }
+    }
+
     // MARK: - 見えているか
 
-    func windowDidChangeOcclusionState(_ notification: Notification) { autoRefresh.schedule() }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        autoRefresh.schedule()
+        posts.scheduleRead()
+    }
 
     @objc private func screensDidSleep() { autoRefresh.screensAsleep = true }
 

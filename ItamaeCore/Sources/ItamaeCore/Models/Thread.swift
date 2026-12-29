@@ -39,6 +39,9 @@ public struct ThreadSummary: Hashable, Sendable {
 
     /// 1日あたりのレス数
     public func momentum(now: Date) -> Double {
-        Double(count) * 86400 / max(now.timeIntervalSince(id.createdAt), 60)
+        let age = now.timeIntervalSince(id.createdAt)
+        // 運営のお知らせなどの先の番号は、立った時刻が分からない
+        guard age > -86400 else { return 0 }
+        return Double(count) * 86400 / max(age, 60)
     }
 }

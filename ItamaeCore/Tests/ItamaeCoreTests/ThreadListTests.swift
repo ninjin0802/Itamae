@@ -58,3 +58,13 @@ private func titles(_ sort: ThreadSort, _ filter: String = "", _ list: [ThreadSu
 @Test func 並べ方は保存できる名前を持つ() {
     #expect(ThreadSort.allCases.map(\.rawValue) == ["momentum", "number", "count"])
 }
+
+@Test func 一日以上先のスレ番号は勢いを0にする() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func momentum(_ key: String) -> Double {
+        ThreadSummary(id: ThreadID(board: "soft", key: key)!, title: "", count: 10).momentum(now: now)
+    }
+    #expect(momentum("1800086400") == 0 && momentum("9240000000") == 0)
+    // 時計のずれの範囲は今までどおり
+    #expect(momentum("1800086399") == 14400)
+}

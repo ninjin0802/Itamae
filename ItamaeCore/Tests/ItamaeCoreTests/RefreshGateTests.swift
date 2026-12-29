@@ -26,3 +26,10 @@ private let start = Date(timeIntervalSince1970: 1_000_000)
     await gate.recordFailure(id, now: start)
     #expect(await gate.waitTime(for: id, now: start) == 10)
 }
+
+@Test func 時計が戻っても決めた間隔より長く待たせない() async {
+    let gate = RefreshGate<ThreadID>()
+    await gate.recordSuccess(id, now: start)
+    #expect(await gate.waitTime(for: id, now: start - 3600) == 10)
+    #expect(await gate.waitTime(for: id, now: start - 3590) == 0)
+}

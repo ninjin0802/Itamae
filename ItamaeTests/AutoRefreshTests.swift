@@ -173,6 +173,34 @@ import Testing
         try await t.s.wait { t.waits.last == 0 }
     }
 
+    @Test func 返信の確認が取得中で取れなくても予定は残る() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        t.s.now += 30
+        await t.s.transport.hold(datURL(viewA))
+        let check = Task { await t.s.model.checkReplies(viewA, host: host) }
+        await t.s.transport.waitFor(datURL(viewA))
+        let count = t.waits.count
+        t.resumeAll()
+        await t.settle()
+        // 待ち0で回り続けず、間隔をあけた予定が1つだけできる
+        #expect(!t.isIdle && t.waits.count == count + 1 && t.waits.last == 30)
+        await t.s.transport.remove(datURL(viewA))
+        await t.s.transport.release(datURL(viewA))
+        #expect(await check.value == false)
+        #expect(!t.isIdle)
+    }
+
+    @Test func 時計が戻っても間隔より長く待たない() async throws {
+        let t = Timed(); defer { t.clean() }
+        try await t.open()
+        let count = t.waits.count
+        t.s.now -= 3600
+        t.auto.schedule()
+        try await t.s.wait { t.waits.count > count }
+        #expect(t.waits.last == 30)
+    }
+
     @Test func スレを切り替えたら前のスレの予定は残らない() async throws {
         let t = Timed(); defer { t.clean() }
         try await t.open(3, viewA)

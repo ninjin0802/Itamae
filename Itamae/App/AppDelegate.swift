@@ -66,6 +66,12 @@ import UserNotifications
     }
     var terminate: () -> Void = { NSApp.terminate(nil) }
     private(set) var waiting: Task<Void, Never>?
+    /// 終了を待っていた送信が書き込めなかったときに、内容を見せる
+    lazy var reveal: (AppModel.Unsent) -> Void = { [weak self] unsent in
+        NSApp.activate()
+        self?.mainWindow?.showWindow(nil)
+        self?.mainWindow?.reveal(unsent)
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.map(terminationReply) ?? .terminateNow
@@ -78,7 +84,8 @@ import UserNotifications
         waiting = Task { [weak self] in
             for await isSending in Observations({ model.isSending }) where !isSending { break }
             guard !Task.isCancelled else { return }
-            self?.terminate()
+            // 書き込めていなければ閉じず、何が起きたかを見せる
+            if let unsent = model.unsent { self?.reveal(unsent) } else { self?.terminate() }
         }
         return .terminateCancel
     }

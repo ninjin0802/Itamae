@@ -41,6 +41,8 @@ import Observation
         guard preferences.autoRefresh, let thread = model.thread, !thread.isGone, thread.posts.count < 1000,
               failures < 3, !screensAsleep, isWindowVisible()
         else { return }
+        // 時計が戻されても、間隔より長く待たない
+        last = min(last, now())
         let interval = 30 * Double(1 << min(step, 2))
         let wait = max(0, last.addingTimeInterval(interval).timeIntervalSince(now()))
         timer = Task { [weak self, sleep] in
@@ -48,8 +50,8 @@ import Observation
             guard !Task.isCancelled, let self else { return }
             // ここから先は取り消さない。取り消すと通信まで切れて失敗に数えてしまう
             timer = nil
-            // 失敗の間隔が残っていて取れなければ、数え直して待つ
-            if await model.autoRefresh() > 0 {
+            // 失敗の間隔が残っていて取れないときと、返信の確認が同じスレを取得中で結果が届かないときは、数え直して待つ
+            if await model.autoRefresh() > 0 || timer == nil {
                 last = now()
                 schedule()
             }

@@ -115,6 +115,8 @@ public actor TitleSearch {
     public func search(_ word: String, now: Date) async throws -> [SearchResult] {
         cache = cache.filter { now.timeIntervalSince($0.value.at) < Self.lifetime }
         if let found = cache[word] { return found.results }
+        // 時計が戻されたら今から数え直す
+        sent = sent.map { min($0, now) }
         let wait = sent.map { Self.interval - now.timeIntervalSince($0) } ?? 0
         guard wait <= 0 else { throw SearchError.wait(Int(wait.rounded(.up))) }
         sent = now

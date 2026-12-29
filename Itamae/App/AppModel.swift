@@ -9,7 +9,7 @@ enum SidebarItem: Hashable {
 
 struct OpenThread {
     let id: ThreadID
-    let host: String
+    var host: String
     var title: String
     var posts: [Post]
     var firstUnread: Int?
@@ -79,6 +79,9 @@ enum PostingState: Equatable {
         var at: Date
     }
 
+    /// 書き込めなかった（確認画面、失敗、不明）送信
+    enum Unsent: Equatable { case post(ThreadID, host: String), thread }
+
     private enum Request: Hashable, Sendable {
         case menu
         case list(String)
@@ -105,6 +108,8 @@ enum PostingState: Equatable {
     @ObservationIgnored private var searching: [ThreadID: Search] = [:]
     /// スレ立ての状況。キーは板の名前
     private var creations: [String: PostingState] = [:]
+    /// 今の送信のまとまりで、書き込めなかったもの
+    @ObservationIgnored private(set) var unsent: Unsent?
     @ObservationIgnored private var created: [String: Creation] = [:]
     @ObservationIgnored var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
@@ -119,8 +124,8 @@ enum PostingState: Equatable {
     @ObservationIgnored var didReceiveReplies: (ThreadID, _ host: String, _ title: String, [Post]) -> Void = { _, _, _, _ in }
     /// スレを最後に取りに行った時刻
     @ObservationIgnored private(set) var fetchedAt: [ThreadID: Date] = [:]
-    /// 直前の取得が失敗したスレの理由
-    @ObservationIgnored private var threadFailures: [ThreadID: String] = [:]
+    /// 直前の取得が失敗したスレと板の理由
+    @ObservationIgnored private var reasons: [Request: String] = [:]
     /// 開いているスレを取りに行った結果
     @ObservationIgnored var didFetch: (_ added: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
 
@@ -386,6 +391,7 @@ enum PostingState: Equatable {
                 }
             }
         } else {
+            if thread?.host != host { thread?.host = host }
             saveTabs()
         }
         await loadThread(id, host: host, openedAt: openedAt, manual: false)
@@ -467,6 +473,12 @@ enum PostingState: Equatable {
 
     // MARK: - 返信の通知
 
+    /// 時計が戻されると先の日時が残るので、今に直して返す
+    func lastFetch(_ id: ThreadID) -> Date? {
+        if let at = fetchedAt[id], at > now() { fetchedAt[id] = now() }
+        return fetchedAt[id]
+    }
+
     /// 返信を調べに行くスレ。自分が書いてから 3 日以内のものを新しい順に 10 個まで
     func replyTargets() -> [(id: ThreadID, host: String)] {
         let since = now().addingTimeInterval(-3 * 86400)
@@ -526,12 +538,14 @@ enum PostingState: Equatable {
         guard !draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         // 送っている間に終了しても、下書きが残るようにする
         flush()
+        beginSending()
         postings[id] = .sending
         sent[id] = Sent(draft: draft, after: lastNumber(thread), host: thread.host, title: thread.title)
         do {
             let outcome = try await poster.submit(draft, host: thread.host, id: id)
             await finish(outcome, id)
         } catch {
+            unsent = .post(id, host: thread.host)
             postings[id] = .failed(Self.message("書き込めませんでした", error))
         }
     }
@@ -539,6 +553,7 @@ enum PostingState: Equatable {
     func confirmPost() async {
         guard let thread, case .confirm(_, let form) = posting else { return }
         let id = thread.id
+        beginSending()
         postings[id] = .sending
         // 確認を読んでいる間に届いたレスは、自分のものではない
         sent[id]?.after = lastNumber(thread)
@@ -550,7 +565,12 @@ enum PostingState: Equatable {
         postings[id] = nil
     }
 
+    private func beginSending() {
+        if !isSending { unsent = nil }
+    }
+
     private func finish(_ outcome: PostOutcome, _ id: ThreadID) async {
+        if case .success = outcome {} else if let host = sent[id]?.host { unsent = .post(id, host: host) }
         switch outcome {
         case .confirm(let message, let form): postings[id] = .confirm(message: message, form: form)
         case .failure(let message): postings[id] = .failed(message)
@@ -602,10 +622,12 @@ enum PostingState: Equatable {
         flush()
         let target = Board(name: board.name, host: menuBoard(key)?.host ?? board.host, directory: key)
         created[key] = Creation(draft: draft, board: target, before: Set(cachedThreads(key).map(\.id)), at: now())
+        beginSending()
         creations[key] = .sending
         do {
             await finishCreation(try await poster.create(draft, board: target), key)
         } catch {
+            unsent = .thread
             creations[key] = .failed(Self.message("スレを立てられませんでした", error))
         }
     }
@@ -613,6 +635,7 @@ enum PostingState: Equatable {
     func confirmThread(on board: Board) async {
         let key = board.directory
         guard case .confirm(_, let form) = creation(for: board), let target = created[key]?.board else { return }
+        beginSending()
         creations[key] = .sending
         // 確認を読んでいる間に立った同じ題名のスレは、自分のものではない
         created[key]?.at = now()
@@ -625,6 +648,7 @@ enum PostingState: Equatable {
     }
 
     private func finishCreation(_ outcome: PostOutcome, _ key: String) async {
+        if case .success = outcome {} else { unsent = .thread }
         switch outcome {
         case .confirm(let message, let form): creations[key] = .confirm(message: message, form: form)
         case .failure(let message): creations[key] = .failed(message)
@@ -778,6 +802,14 @@ enum PostingState: Equatable {
         if case .board(let board) = selection, let new = menuBoard(board.directory), new.host != board.host {
             selection = .board(Board(name: board.name, host: new.host, directory: board.directory))
         }
+        if let thread, let host = menuBoard(thread.id.board)?.host, host != thread.host { self.thread?.host = host }
+        var moved = false
+        for index in tabs.indices {
+            guard let id = tabs[index].id, let host = menuBoard(id.board)?.host, host != tabs[index].host else { continue }
+            tabs[index].host = host
+            moved = true
+        }
+        if moved { saveTabs() }
     }
 
     private func menuBoard(_ directory: String) -> Board? {
@@ -794,7 +826,9 @@ enum PostingState: Equatable {
         defer { loading.remove(request) }
         let wait = await gate.waitTime(for: request, now: now())
         guard wait == 0 else {
-            if manual, isSelected { notice = Self.waitMessage(wait) }
+            if isSelected {
+                if manual { notice = Self.waitMessage(wait) } else if listed.isEmpty { explainEmpty(wait, request) }
+            }
             return
         }
         do {
@@ -802,11 +836,13 @@ enum PostingState: Equatable {
             let threads = SubjectParser.parse(data, board: board.directory)
             guard !threads.isEmpty else { throw FetchError.invalidContent }
             await gate.recordSuccess(request, now: now())
+            reasons[request] = nil
             saveCache(data, "\(board.directory)/subject.txt")
             boardLists[board.directory] = (now(), Set(threads.map(\.id.key)))
             if isSelected { listed = threads }
         } catch {
             await gate.recordFailure(request, now: now())
+            reasons[request] = Self.message("読み込めませんでした", error)
             if isSelected { fail(request, error) }
         }
     }
@@ -835,7 +871,7 @@ enum PostingState: Equatable {
         do {
             let result = try await client.dat(host: host, id: id, cached: cached)
             await gate.recordSuccess(request, now: now())
-            threadFailures[id] = nil
+            reasons[request] = nil
             // 取れたのだから、過去ログではなかった
             if result != .gone, state.gone.remove(id.storageKey) != nil {
                 changed()
@@ -884,7 +920,7 @@ enum PostingState: Equatable {
             }
         } catch {
             await gate.recordFailure(request, now: now())
-            threadFailures[id] = Self.message("読み込めませんでした", error)
+            reasons[request] = Self.message("読み込めませんでした", error)
             if isOpen {
                 // 自動の失敗は、止めるときにだけ知らせる
                 if !auto { fail(request, error) }
@@ -902,12 +938,17 @@ enum PostingState: Equatable {
         } else if isGone(id) {
             notice = Self.goneNotice
         } else if thread?.posts.isEmpty == true {
-            if let message = threadFailures[id] {
-                notice = message
-                failure = (message, .thread(id))
-            } else {
-                notice = Self.waitMessage(wait)
-            }
+            explainEmpty(wait, .thread(id))
+        }
+    }
+
+    /// 見せるものがないときは、前の失敗の理由（なければ残りの秒数）を出す
+    private func explainEmpty(_ wait: TimeInterval, _ request: Request) {
+        if let message = reasons[request] {
+            notice = message
+            failure = (message, request)
+        } else {
+            notice = Self.waitMessage(wait)
         }
     }
 

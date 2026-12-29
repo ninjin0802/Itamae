@@ -295,6 +295,44 @@ private actor Server: HTTPTransport {
         #expect(terminated == 1)
     }
 
+    @Test(arguments: [failure, "<title>?</title>", confirmPage(a)])
+    func 送信中の終了を待っても書き込めなければ閉じずに内容を出す(reply: String) async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var terminated = 0, revealed: [AppModel.Unsent] = []
+        delegate.askWhileSending = { true }
+        delegate.terminate = { terminated += 1 }
+        delegate.reveal = { revealed.append($0) }
+        f.write("本文")
+        await f.server.set(postURL, reply)
+        await f.server.hold(postURL)
+        let post = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        #expect(delegate.terminationReply(f.model) == .terminateCancel)
+        await f.server.release(postURL)
+        await post.value
+        await delegate.waiting?.value
+        #expect(terminated == 0 && revealed == [.post(a, host: listHost)])
+    }
+
+    @Test func 書き込めなかったスレを書き込み欄を開いて出す() async throws {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        f.write("本文")
+        await f.server.set(postURL, failure)
+        await f.model.submitDraft()
+        await f.model.open(b, host: listHost)
+        let defaults = UserDefaults(suiteName: f.suite)!
+        let window = MainWindowController(model: f.model, preferences: f.preferences, defaults: defaults,
+                                          searchTransport: f.server)
+        defer { window.window?.contentViewController = nil }
+        window.reveal(.post(a, host: listHost))
+        #expect(f.model.thread?.id == a && window.posts.isComposeOpen)
+        // 前に見ていたスレは残す
+        #expect(f.model.tabs.map(\.id) == [a] || f.model.tabs.map(\.id) == [b, a])
+    }
+
     @Test func 本文が空白だけなら送らない() async {
         let f = Fixture(); defer { f.clean() }
         await f.open()
@@ -1016,6 +1054,24 @@ extension Server {
         await f.model.createThread(on: board)
         #expect(f.slept.count == 1 && f.slept[0] >= .seconds(7) && f.slept[0] < .seconds(8))
         #expect(await f.server.listCount == 2)
+    }
+
+    @Test func 送信中の終了を待ってもスレを立てられなければ閉じない() async {
+        let f = await creationFixture(); defer { f.clean() }
+        let delegate = AppDelegate()
+        var terminated = 0, revealed: [AppModel.Unsent] = []
+        delegate.askWhileSending = { true }
+        delegate.terminate = { terminated += 1 }
+        delegate.reveal = { revealed.append($0) }
+        await f.server.set(postURL, failure)
+        await f.server.hold(postURL)
+        let task = Task { await f.model.createThread(on: board) }
+        await f.server.waitFor(postURL)
+        #expect(delegate.terminationReply(f.model) == .terminateCancel)
+        await f.server.release(postURL)
+        await task.value
+        await delegate.waiting?.value
+        #expect(terminated == 0 && revealed == [.thread])
     }
 
     @Test func 失敗と不明では下書きが残り自動で送り直さない() async {

@@ -71,6 +71,16 @@ private actor FakeTransport: HTTPTransport {
         await #expect(throws: SearchError.http(503)) { try await search.search("mac", now: start + 10) }
     }
 
+    @Test func 時計が戻っても10秒より長く待たせない() async throws {
+        let transport = FakeTransport()
+        await transport.set(one)
+        let search = TitleSearch(transport: transport, version: "0.1.0")
+        _ = try await search.search("mac", now: start)
+        await #expect(throws: SearchError.wait(10)) { try await search.search("win", now: start - 3600) }
+        _ = try await search.search("win", now: start - 3590)
+        #expect(await transport.requests.count == 2)
+    }
+
     @Test func 言葉をそのまま送りアプリ名だけを名乗る() async throws {
         let transport = FakeTransport()
         _ = try await TitleSearch(transport: transport, version: "0.1.0").search("C++ & 自作", now: start)

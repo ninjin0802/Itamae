@@ -290,6 +290,40 @@ private func dat(_ title: String, _ count: Int) -> String {
         #expect(await f.transport.requests == [listURL, datURL(a), datURL(a)])
     }
 
+    @Test func サーバーの引っ越しは開いているスレとタブにも反映する() async {
+        let f = Fixture(); defer { f.clean() }
+        let old = "https://old.5ch.io/soft/dat/\(a.key).dat"
+        await f.transport.set(old, dat("A", 1))
+        await f.transport.set(datURL(a), dat("A", 2))
+        await f.transport.set(menuURL, menu("board"))
+        let model = f.model()
+        await model.open(a, host: "old.5ch.io")
+        await model.start()
+        #expect(model.thread?.host == "egg.5ch.io" && model.tab?.host == "egg.5ch.io")
+        f.clock.now += 11
+        await model.refresh()
+        #expect(await f.transport.requests.last == datURL(a))
+    }
+
+    @Test func 同じスレを開き直すと新しいサーバーになる() async {
+        let f = Fixture(); defer { f.clean() }
+        let model = f.model()
+        await model.open(a, host: "old.5ch.io")
+        await model.open(a, host: "egg.5ch.io")
+        #expect(model.thread?.host == "egg.5ch.io" && model.tab?.host == "egg.5ch.io")
+    }
+
+    @Test func 失敗した板へ間隔内に戻ると理由を出す() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.transport.set(listURL, "", status: 503)
+        let model = f.model()
+        await model.select(.board(board))
+        await model.select(.board(other))
+        await model.select(.board(board))
+        #expect(model.notice == "読み込めませんでした（503）" && model.canRetry)
+        #expect(await f.transport.requests.count { $0 == listURL } == 1)
+    }
+
     @Test func 過去ログになったら内容を残して知らせる() async {
         let f = Fixture(); defer { f.clean() }
         await f.transport.set(datURL(a), dat("A", 2))

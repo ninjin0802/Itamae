@@ -67,7 +67,7 @@ import UserNotifications
         guard preferences.notifiesReplies else { return nil }
         return model.replyTargets().map { target in
             let interval = min(300 * pow(2, Double(failures[target.id] ?? 0)), 3600)
-            let due = model.fetchedAt[target.id]?.addingTimeInterval(interval) ?? .distantPast
+            let due = model.lastFetch(target.id)?.addingTimeInterval(interval) ?? .distantPast
             return (target.id, target.host, due)
         }.min { $0.due < $1.due }
     }
@@ -75,6 +75,8 @@ import UserNotifications
     func schedule() {
         stop()
         guard !isChecking, let next = next() else { return }
+        // 時計が戻されたら今から数え直す
+        checked = checked.map { min($0, now()) }
         // 起動直後などに、たくさんのスレを続けて取らない
         let due = max(next.due, checked?.addingTimeInterval(10) ?? .distantPast)
         // 起きた時点で時刻の手前だと作り直すので、1秒より短くは待たない
