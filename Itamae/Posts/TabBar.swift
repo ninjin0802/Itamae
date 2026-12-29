@@ -127,7 +127,10 @@ final class TabBar: NSView {
         isHidden = true
         Task { [weak self, model] in
             for await state in Observations({
-                State(titles: model.tabs.map { $0.title.isEmpty ? "読み込み中…" : $0.title },
+                State(titles: model.tabs.map { tab in
+                          if !tab.title.isEmpty { return tab.title }
+                          return tab.id.map(model.isLoading) == true ? "読み込み中…" : "（題名なし）"
+                      },
                       gone: model.tabs.map { $0.id.map(model.isGone) ?? false }, selected: model.tabIndex)
             }) {
                 self?.render(state)

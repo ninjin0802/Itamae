@@ -77,7 +77,9 @@ import UserNotifications
         guard !isChecking, let next = next() else { return }
         // 起動直後などに、たくさんのスレを続けて取らない
         let due = max(next.due, checked?.addingTimeInterval(10) ?? .distantPast)
-        let wait = max(0, due.timeIntervalSince(now()))
+        // 起きた時点で時刻の手前だと作り直すので、1秒より短くは待たない
+        let remaining = due.timeIntervalSince(now())
+        let wait = remaining > 0 ? max(1, remaining) : 0
         timer = Task { [weak self, sleep] in
             await sleep(.seconds(wait))
             guard !Task.isCancelled, let self else { return }
@@ -89,7 +91,9 @@ import UserNotifications
 
     /// 時刻が来ているスレを1つだけ調べる
     func check() async {
-        guard !isChecking, let next = next(), next.due <= now() else { return }
+        guard !isChecking, let next = next() else { return }
+        // 時計が戻るか、待つ間に開いているスレが取り直されると、まだ時刻でないことがある
+        guard next.due <= now() else { return schedule() }
         isChecking = true
         let succeeded = await model.checkReplies(next.id, host: next.host)
         failures[next.id] = succeeded ? nil : (failures[next.id] ?? 0) + 1

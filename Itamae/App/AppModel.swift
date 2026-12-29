@@ -119,6 +119,8 @@ enum PostingState: Equatable {
     @ObservationIgnored var didReceiveReplies: (ThreadID, _ host: String, _ title: String, [Post]) -> Void = { _, _, _, _ in }
     /// スレを最後に取りに行った時刻
     @ObservationIgnored private(set) var fetchedAt: [ThreadID: Date] = [:]
+    /// 直前の取得が失敗したスレの理由
+    @ObservationIgnored private var threadFailures: [ThreadID: String] = [:]
     /// 開いているスレを取りに行った結果
     @ObservationIgnored var didFetch: (_ added: Bool, _ error: (any Error)?, _ isAuto: Bool) -> Void = { _, _, _ in }
 
@@ -193,7 +195,9 @@ enum PostingState: Equatable {
         return isLoadingThread
     }
 
-    var isLoadingThread: Bool { thread.map { loading.contains(.thread($0.id)) } ?? false }
+    var isLoadingThread: Bool { thread.map { isLoading($0.id) } ?? false }
+
+    func isLoading(_ id: ThreadID) -> Bool { loading.contains(.thread(id)) }
 
     /// 今の知らせが通信の失敗なら、同じものを取り直せる
     var canRetry: Bool { notice != nil && notice == failure?.message }
@@ -361,6 +365,7 @@ enum PostingState: Equatable {
         let openedAt = now()
         tabs[tabIndex].host = host
         let record = state.threads[id.storageKey]
+        if let title = record?.title, !title.isEmpty { tabs[tabIndex].title = title }
         if thread?.id != id {
             thread = OpenThread(id: id, host: host, title: record?.title ?? tab.title, posts: [], firstUnread: nil,
                                 isGone: isGone(id))
@@ -461,7 +466,7 @@ enum PostingState: Equatable {
 
     // MARK: - 返信の通知
 
-    /// 返信を調べに行くスレ。自分が書いてから 3 日以内のものを新しい順に 10 個まで。開いているスレは、ふつうの更新で調べる
+    /// 返信を調べに行くスレ。自分が書いてから 3 日以内のものを新しい順に 10 個まで
     func replyTargets() -> [(id: ThreadID, host: String)] {
         let since = now().addingTimeInterval(-3 * 86400)
         return state.threads.compactMap { key, record -> (id: ThreadID, host: String, at: Date)? in
@@ -471,12 +476,14 @@ enum PostingState: Equatable {
             else { return nil }
             return (id, menuBoard(id.board)?.host ?? record.host, at)
         }
-        .sorted { $0.at > $1.at }.prefix(10).filter { $0.id != thread?.id }.map { ($0.id, $0.host) }
+        .sorted { $0.at > $1.at }.prefix(10).map { ($0.id, $0.host) }
     }
 
     /// 続きを取り、返信があれば `didReceiveReplies` で知らせる。失敗は false
     func checkReplies(_ id: ThreadID, host: String) async -> Bool {
-        await loadThread(id, host: host, openedAt: now(), manual: false) != nil
+        // 開いているスレは自動更新と同じ扱い。裏の確認なので、失敗は自動更新を止める回数に数えない
+        await loadThread(id, host: host, openedAt: now(), manual: false, auto: thread?.id == id,
+                         countsFailure: false) != nil
     }
 
     private func report(_ posts: [Post], of id: ThreadID, after: Int) {
@@ -797,7 +804,7 @@ enum PostingState: Equatable {
 
     @discardableResult
     private func loadThread(_ id: ThreadID, host: String, openedAt: Date, manual: Bool,
-                            auto: Bool = false) async -> TimeInterval? {
+                            auto: Bool = false, countsFailure: Bool = true) async -> TimeInterval? {
         let request = Request.thread(id)
         var isOpen: Bool { thread?.id == id }
         guard loading.insert(request).inserted else { return 0 }
@@ -807,7 +814,7 @@ enum PostingState: Equatable {
         }
         let wait = await gate.waitTime(for: request, now: now())
         guard wait == 0 else {
-            if manual, isOpen { notice = Self.waitMessage(wait) }
+            if isOpen, !auto { explainWait(wait, id, manual: manual) }
             return wait
         }
         let cached = (try? logs.data(for: id)).map {
@@ -819,6 +826,7 @@ enum PostingState: Equatable {
         do {
             let result = try await client.dat(host: host, id: id, cached: cached)
             await gate.recordSuccess(request, now: now())
+            threadFailures[id] = nil
             // 取れたのだから、過去ログではなかった
             if result != .gone, state.gone.remove(id.storageKey) != nil {
                 changed()
@@ -867,14 +875,31 @@ enum PostingState: Equatable {
             }
         } catch {
             await gate.recordFailure(request, now: now())
+            threadFailures[id] = Self.message("読み込めませんでした", error)
             if isOpen {
                 // 自動の失敗は、止めるときにだけ知らせる
                 if !auto { fail(request, error) }
-                didFetch(false, error, auto)
+                if !auto || countsFailure { didFetch(false, error, auto) }
             }
             return nil
         }
         return 0
+    }
+
+    /// 間隔待ちで取らないとき。黙って空白や知らせなしにしない
+    private func explainWait(_ wait: TimeInterval, _ id: ThreadID, manual: Bool) {
+        if manual {
+            notice = Self.waitMessage(wait)
+        } else if isGone(id) {
+            notice = Self.goneNotice
+        } else if thread?.posts.isEmpty == true {
+            if let message = threadFailures[id] {
+                notice = message
+                failure = (message, .thread(id))
+            } else {
+                notice = Self.waitMessage(wait)
+            }
+        }
     }
 
     private func show(_ log: ThreadLog, auto: Bool = false) {

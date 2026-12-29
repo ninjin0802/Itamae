@@ -306,6 +306,57 @@ extension ToolbarTests {
         try await m.wait { m.ids == [viewA, viewB] && m.shown == viewB }
     }
 
+    @Test func 失敗したタブへすぐ戻ると理由と再読み込みが出る() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.model.open(viewA, host: host)
+        let message = try #require(m.model.notice)
+        // 別のタブの失敗があっても、自分の理由が出る
+        await m.transport.setStatus(datURL(viewB), 500)
+        await m.transport.set(datURL(viewB), "x")
+        await m.model.open(viewB, host: host, newTab: true)
+        await m.model.selectTab(0)
+        #expect(m.model.notice == message && m.model.canRetry)
+        // 自動更新は、閉じた知らせを出し直さない
+        m.model.dismissNotice()
+        _ = await m.model.autoRefresh()
+        #expect(m.model.notice == nil)
+    }
+
+    @Test func 過去ログのタブへすぐ戻ると過去ログと出る() async throws {
+        let m = Main(); defer { m.clean() }
+        await m.transport.set(datURL(viewA), "x")
+        await m.transport.setStatus(datURL(viewA), 404)
+        await m.model.open(viewA, host: host)
+        try await m.show(viewB, 2, newTab: true)
+        #expect(m.model.notice == nil)
+        await m.model.selectTab(0)
+        #expect(m.model.notice == "このスレは過去ログになりました")
+    }
+
+    @Test func 開けなかったスレのタブは取得中だけ読み込み中と出す() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewB, 2)
+        await m.transport.hold(datURL(viewA))
+        let task = Task { await m.model.open(viewA, host: host, newTab: true) }
+        await m.transport.waitFor(datURL(viewA))
+        try await m.wait { m.bar.items.map(\.title) == ["題", "読み込み中…"] }
+        await m.transport.release(datURL(viewA))
+        await task.value
+        try await m.wait { m.bar.items.map(\.title) == ["題", "（題名なし）"] }
+    }
+
+    @Test func ログを消したスレのタブには覚えている題名を出す() async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.show(viewA, 3)
+        try await m.show(viewB, 2, newTab: true)
+        await m.model.closeTab(0)
+        try m.model.removeLogs()
+        await m.transport.remove(datURL(viewA))
+        m.now += 11
+        await m.model.open(viewA, host: host, newTab: true)
+        #expect(m.model.tabs.map(\.title) == ["題", "題"])
+    }
+
     @Test func 空のタブは保存しない() async throws {
         let m = Main(); defer { m.clean() }
         for id in [viewA, viewB] { await m.model.open(id, host: host, newTab: true) }

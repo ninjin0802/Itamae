@@ -157,6 +157,45 @@ private func replied(_ replies: Int) -> String { dat(1 + replies) { $0 == 1 ? "�
         #expect(w.model.replyTargets().map(\.id) == [id(1)])
     }
 
+    @Test func 開いているスレも五分たてば自動更新と同じように調べる() async throws {
+        let w = try Watch([id(1): record()]) { $0.autoRefresh = true }
+        defer { w.clean() }
+        // ウインドウをしまっていて、自動更新は動いていない
+        let auto = AutoRefresh(model: w.model, preferences: w.preferences, now: { [weak w] in w?.now ?? start })
+        auto.isWindowVisible = { false }
+        await w.transport.set(datURL(id(1)), replied(0))
+        await w.model.open(id(1), host: host)
+        await w.transport.set(datURL(id(1)), replied(1))
+        await w.watch.check()
+        #expect(w.sent.isEmpty)
+        w.now += 300
+        await w.watch.check()
+        #expect(w.bodies == ["2: >>1 返信2"])
+        #expect(w.model.thread?.posts.count == 2 && w.model.thread?.isAutoUpdate == true)
+        await w.transport.remove(datURL(id(1)))
+        for _ in 1...3 {
+            w.now += 3600
+            await w.watch.check()
+        }
+        #expect(await w.transport.requests.count == 5)
+        #expect(w.model.notice == nil)
+    }
+
+    @Test func 時刻が来る前に起きたら予定を作り直す() async throws {
+        let w = try Watch([id(1): record()]); defer { w.clean() }
+        await w.transport.set(datURL(id(1)), replied(0))
+        await w.watch.check()
+        while w.slept.isEmpty { await Task.yield() }
+        // 時計が少し戻ると、起きた時点でまだ時刻になっていない
+        w.now += 299.5
+        w.watch.stop()
+        w.slept = []
+        await w.watch.check()
+        for _ in 0..<1000 where w.slept.isEmpty { await Task.yield() }
+        // すぐには繰り返さない
+        #expect(w.watch.timer != nil && w.slept.last == 1)
+    }
+
     @Test func 通知を押すとスレと番号を渡す() async throws {
         let w = try Watch([id(1): record()]); defer { w.clean() }
         var opened: [String] = []
