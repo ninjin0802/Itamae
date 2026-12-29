@@ -21,7 +21,8 @@ import Testing
         weak var this: Main?
         model = AppModel(directory: folder, transport: transport, preferences: preferences, version: "0.1.0",
                          now: { this?.now ?? Date() })
-        controller = MainWindowController(model: model, preferences: preferences, defaults: UserDefaults(suiteName: suite)!)
+        controller = MainWindowController(model: model, preferences: preferences, defaults: UserDefaults(suiteName: suite)!,
+                                          searchTransport: transport)
         this = self
         controller.posts.reducesMotion = { true }
     }

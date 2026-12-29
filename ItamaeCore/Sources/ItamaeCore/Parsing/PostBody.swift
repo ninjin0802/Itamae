@@ -77,7 +77,7 @@ public enum PostBody {
         return segments
     }
 
-    private static func threadLink(_ url: URL) -> ThreadLink? {
+    static func threadLink(_ url: URL) -> ThreadLink? {
         // ホスト名はそのまま接続先になるので、使える文字を限る
         guard let host = url.host()?.lowercased() else { return nil }
         let server: String
