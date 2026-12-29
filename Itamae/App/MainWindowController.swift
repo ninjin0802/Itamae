@@ -46,6 +46,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private let model: AppModel
     private let preferences: Preferences
     private let split = NSSplitViewController()
+    private var boardsObservation: NSKeyValueObservation?
+    private var boardsHadFocus = false
     let sidebar: SidebarViewController
     let threadList: ThreadListViewController
     let posts: PostsViewController
@@ -96,6 +98,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         super.init(window: window)
 
         window.delegate = self
+        // メニューでもボタンでも仕切りのドラッグでも、隠れた板一覧に入力先を残さない。
+        // 隠した後では AppKit が入力先をウインドウに戻しているので、変わる前に見ておく
+        boardsObservation = sidebarItem.observe(\.isCollapsed, options: .prior) { [weak self] _, change in
+            let isPrior = change.isPrior
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if isPrior {
+                    // 検索欄にいるときの入力先は欄の中の文字入力で、これも板一覧の下にある
+                    self.boardsHadFocus =
+                        (self.window?.firstResponder as? NSView)?.isDescendant(of: self.sidebar.view) == true
+                } else if self.boardsHadFocus, self.split.splitViewItems[0].isCollapsed {
+                    self.focusThreads(nil)
+                }
+            }
+        }
         // 指定しないと板の検索欄が最初の入力先になり、単独のキーが文字になる
         window.initialFirstResponder = sidebar.outline
         titleSearch.onOpen = { [weak self] link in
@@ -213,7 +230,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     // MARK: - ツールバー
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, Item.sort, Item.newThread, Item.searchAll, Item.search, Item.posts, .flexibleSpace, Item.progress,
+        [.toggleSidebar, .sidebarTrackingSeparator, Item.sort, Item.newThread, Item.searchAll, Item.search, Item.posts, .flexibleSpace, Item.progress,
          Item.autoRefresh, Item.autoScroll, Item.mode, Item.compose]
     }
 
@@ -338,6 +355,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         split.splitViewItems[0].isCollapsed = false
         window?.makeFirstResponder(sidebar.outline)
     }
+
+    // 題名を状態に合わせるためにここで受け、動きは標準に任せる
+    @objc func toggleBoards(_ sender: Any?) { split.toggleSidebar(sender) }
 
     @objc func searchBoards(_ sender: Any?) {
         split.splitViewItems[0].isCollapsed = false
@@ -503,6 +523,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         case #selector(previousTab(_:)), #selector(nextTab(_:)): return canNavigate && model.tabs.count > 1
         case #selector(newTab(_:)): return canNavigate && !model.tabs.isEmpty
         default: break
+        }
+        if item.action == #selector(toggleBoards(_:)) {
+            item.title = split.splitViewItems[0].isCollapsed ? "板一覧を表示" : "板一覧を隠す"
         }
         if item.action == #selector(openCompose(_:)) { return model.thread != nil }
         if item.action == #selector(openNewThread(_:)) { return canOpenNewThread }

@@ -15,7 +15,9 @@ import Testing
     private(set) var model: AppModel!
     let controller: MainWindowController
 
-    init(oldAutoScroll: Bool = false) {
+    init(oldAutoScroll: Bool = false, keepsLayout: Bool = false) {
+        // 利用者が板一覧を隠して使っていても、テストは初期の形から始める（値は saved に控えてあり clean で戻る）
+        if !keepsLayout { for key in Main.keys { UserDefaults.standard.removeObject(forKey: key) } }
         if oldAutoScroll { UserDefaults(suiteName: suite)!.set(true, forKey: "autoScroll") }
         preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
         weak var this: Main?
@@ -167,8 +169,8 @@ import Testing
 
         let menu = try #require(NSApp.mainMenu)
         #expect(menu.items.map { $0.submenu?.title } == ["いたまえ", "ファイル", "編集", "表示", "移動", "ウインドウ"])
-        let view = try #require(menu.items[3].submenu?.items.first)
-        #expect(view.title == "ツリーで表示" && view.keyEquivalent == "T" && view.keyEquivalentModifierMask == .command)
+        let view = try #require(menu.items[3].submenu?.item(withTitle: "ツリーで表示"))
+        #expect(view.keyEquivalent == "T" && view.keyEquivalentModifierMask == .command)
     }
 
     @Test func 自動更新と自動スクロールはボタンとメニューで切り替える() async throws {

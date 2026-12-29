@@ -212,6 +212,8 @@ import UserNotifications
             item("全板のスレタイ検索…", #selector(MainWindowController.searchAllThreads(_:)), "F"),
         ])
         add("表示", [
+            item("板一覧を隠す", #selector(MainWindowController.toggleBoards(_:)), "s", [.command, .control]),
+            .separator(),
             item("ツリーで表示", #selector(MainWindowController.toggleTree(_:)), "T"),
             .separator(),
             item("自動更新", #selector(MainWindowController.toggleAutoRefresh(_:)), "R"),

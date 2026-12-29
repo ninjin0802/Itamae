@@ -95,7 +95,7 @@ extension ToolbarTests {
         #expect(Set(keys).count == keys.count, "\(dup)")
         let spec = ["⌘1", "⌘2", "⌘3", "⌘[", "⌘]", "⌘" + upArrow, "⌘" + downArrow, "⌘r", "⌘n", "⌘\r", "⇧⌘n", "⌘d",
                     "⇧⌘t", "⌘t", "⌃\t", "⌃⇧\u{19}", "⇧⌘r", "⇧⌘l", "⌥⌘f", "⌥⌘b", "⌘f", "⌘g", "⇧⌘g", "⇧⌘f",
-                    "⌘c", "⌘a", "⌘,", "⌘w", "⌘q"]
+                    "⌃⌘s", "⌘c", "⌘a", "⌘,", "⌘w", "⌘q"]
         #expect(Set(spec).subtracting(keys).isEmpty, "\(Set(spec).subtracting(keys))")
     }
 
