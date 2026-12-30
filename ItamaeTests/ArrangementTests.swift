@@ -39,6 +39,14 @@ private extension Main {
     }
 }
 
+extension Main {
+    private var outerSplit: NSSplitView { (controller.window!.contentViewController as! NSSplitViewController).splitView }
+
+    /// 板一覧の列の幅。macOS 26 では中のビューが列より内側に置かれ、前の版が保存したのも列の幅
+    var sideColumn: CGFloat { outerSplit.arrangedSubviews[0].frame.width }
+    var side: String { "列=\(sideColumn) 中=\(controller.sidebar.view.frame)" }
+}
+
 extension ToolbarTests {
     @Test func スレ一覧は左上右下に置けレスはその反対側になる() async throws {
         let m = Main(); defer { m.clean() }
@@ -59,7 +67,7 @@ extension ToolbarTests {
             #expect(m.controller.validateMenuItem(other) && other.state == .off)
 
             let side = m.frame(m.controller.sidebar), threads = m.frame(m.controller.threadList), posts = m.frame(m.posts)
-            #expect(side.width >= 170 && threads.minX >= side.maxX - 1 && posts.minX >= side.maxX - 1, "\(position)")
+            #expect(m.sideColumn >= 170 && threads.minX >= side.maxX - 1 && posts.minX >= side.maxX - 1, "\(position) \(m.side)")
             switch position {
             case .left: #expect(threads.maxX <= posts.minX + 1 && threads.height == posts.height, "\(threads) \(posts)")
             case .right: #expect(posts.maxX <= threads.minX + 1 && threads.height == posts.height, "\(threads) \(posts)")
@@ -137,7 +145,7 @@ extension ToolbarTests {
         let m = Main(); defer { m.clean() }
         let defaults = UserDefaults(suiteName: m.suite)!
         m.window.layoutIfNeeded()
-        let side = m.frame(m.controller.sidebar).width
+        let side = m.sideColumn
         m.content.splitView.setPosition(340, ofDividerAt: 0)
         m.window.layoutIfNeeded()
         let width = m.thickness(.left)
@@ -149,7 +157,7 @@ extension ToolbarTests {
         for (position, size) in [(Position.right, width), (.bottom, height), (.left, width), (.top, height)] {
             try await m.place(position)
             #expect(abs(m.thickness(position) - size) < 1, "\(position) \(m.thickness(position)) \(size)")
-            #expect(m.frame(m.controller.sidebar).width == side)
+            #expect(m.sideColumn == side, "\(position) \(m.side)")
         }
         m.controller.toggleBoards(nil)
         m.outer.splitViewItems[0].isCollapsed = true
@@ -195,7 +203,7 @@ extension ToolbarTests {
                                   forKey: "NSSplitView Subview Frames MainSplit")
         let old = Main(keepsLayout: true); defer { old.clean() }
         old.window.layoutIfNeeded()
-        #expect(abs(old.frame(old.controller.sidebar).width - 230) < 1, "\(old.frame(old.controller.sidebar))")
+        #expect(abs(old.sideColumn - 230) < 1, "\(old.side)")
         #expect(abs(old.thickness(.left) - 340) < 1, "\(old.thickness(.left))")
     }
 

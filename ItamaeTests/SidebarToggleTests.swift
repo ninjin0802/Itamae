@@ -98,7 +98,7 @@ extension ToolbarTests {
         first.show()
         first.split.splitView.setPosition(230, ofDividerAt: 0)
         first.settle()
-        let width = first.controller.sidebar.view.frame.width
+        let width = first.sideColumn
         first.split.splitViewItems[0].isCollapsed = true
         first.settle()
         first.window.orderOut(nil)
@@ -109,7 +109,6 @@ extension ToolbarTests {
         #expect(second.isHidden)
         second.split.splitViewItems[0].isCollapsed = false
         second.settle()
-        #expect(abs(second.controller.sidebar.view.frame.width - width) < 1,
-                "\(second.controller.sidebar.view.frame.width) \(width)")
+        #expect(abs(second.sideColumn - width) < 1, "\(second.side) \(width)")
     }
 }

@@ -22,7 +22,7 @@ private extension Main {
     func height(_ controller: NSViewController) -> CGFloat { controller.view.frame.height }
 
     var widths: String {
-        "window=\(window.frame) content=\(window.contentView!.frame.width) min=\(window.contentMinSize) side=\(width(controller.sidebar))\(outer.splitViewItems[0].isCollapsed ? "(隠)" : "") threads=\(width(controller.threadList)) posts=\(width(posts))"
+        "window=\(window.frame) content=\(window.contentView!.frame.width) min=\(window.contentMinSize) side=\(side)\(outer.splitViewItems[0].isCollapsed ? "(隠)" : "") threads=\(width(controller.threadList)) posts=\(width(posts))"
     }
 }
 
@@ -50,7 +50,7 @@ extension ToolbarTests {
             // 窓をずらすのは、広がった後の1拍後
             try await m.wait { m.window.frame.maxX <= visible.maxX }
             fits("出した後")
-            #expect(m.width(m.controller.sidebar) >= 170, "\(m.widths)")
+            #expect(m.sideColumn >= 170, "\(m.widths)")
         }
         try await m.arrange(.top)
         #expect(m.window.contentMinSize.width == 0, "\(m.window.contentMinSize)")
@@ -61,6 +61,10 @@ extension ToolbarTests {
         let m = Main(); defer { m.clean() }
         let visible = try #require(NSScreen.main).visibleFrame
         let note = Notification(name: NSWindow.didResizeNotification, object: m.window)
+        // 窓が画面より広いと、寄せても右の端が収まらない
+        m.window.setContentSize(NSSize(width: visible.width - 100, height: m.window.contentView!.frame.height))
+        m.window.layoutIfNeeded()
+        try #require(m.window.frame.width <= visible.width, "\(m.window.frame) \(visible)")
         m.window.setFrameOrigin(NSPoint(x: visible.maxX - 100, y: visible.minY))
         let outside = m.window.frame
         m.controller.windowWillEnterFullScreen(note)
@@ -160,7 +164,7 @@ extension ToolbarTests {
         #expect(abs(old.width(old.controller.threadList) - threads) < 1, "\(old.widths)")
         old.controller.focusBoards(nil)
         old.window.layoutIfNeeded()
-        #expect(old.width(old.controller.sidebar) >= 170 && (side < 170 || abs(old.width(old.controller.sidebar) - side) < 1),
+        #expect(old.sideColumn >= 170 && (side < 170 || abs(old.sideColumn - side) < 1),
                 "\(old.widths)")
     }
 }
