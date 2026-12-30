@@ -1,0 +1,151 @@
+import AppKit
+import ItamaeCore
+import Testing
+@testable import Itamae
+
+private typealias Position = Preferences.ThreadListPosition
+private let positions: [Position] = [.left, .top, .right, .bottom]
+
+private extension Main {
+    var window: NSWindow { controller.window! }
+    var outer: NSSplitViewController { window.contentViewController as! NSSplitViewController }
+    var content: ContentSplitViewController { outer.splitViewItems[1].viewController as! ContentSplitViewController }
+    var search: NSSearchField { window.toolbar!.items.compactMap { $0 as? NSSearchToolbarItem }.first!.searchField }
+
+    func arrange(_ position: Position) async throws {
+        preferences.threadListPosition = position
+        try await wait { content.position == position }
+        window.layoutIfNeeded()
+    }
+
+    func width(_ controller: NSViewController) -> CGFloat { controller.view.frame.width }
+    func height(_ controller: NSViewController) -> CGFloat { controller.view.frame.height }
+
+    var widths: String {
+        "window=\(window.frame) content=\(window.contentView!.frame.width) min=\(window.contentMinSize) side=\(width(controller.sidebar))\(outer.splitViewItems[0].isCollapsed ? "(隠)" : "") threads=\(width(controller.threadList)) posts=\(width(posts))"
+    }
+}
+
+extension ToolbarTests {
+    @Test(arguments: [false, true], [Preferences.ThreadListPosition.left, .right])
+    func 狭い窓で上下から左右にすると幅を広げる(hidden: Bool, position: Preferences.ThreadListPosition) async throws {
+        let m = Main(); defer { m.clean() }
+        let visible = try #require(NSScreen.main).visibleFrame
+        try await m.arrange(.top)
+        m.outer.splitViewItems[0].isCollapsed = hidden
+        m.window.setContentSize(NSSize(width: 550, height: 600))
+        // 出していないので、画面の右の端に置いても利用者には見えない
+        m.window.setFrameOrigin(NSPoint(x: visible.maxX - 560, y: visible.minY))
+        m.window.layoutIfNeeded()
+        try await m.arrange(position)
+        func fits(_ label: String) {
+            #expect(m.width(m.controller.threadList) >= 260 && m.width(m.posts) >= 380, "\(label) \(m.widths)")
+            #expect(m.window.frame.minX >= visible.minX && m.window.frame.maxX <= visible.maxX, "\(label) \(m.window.frame)")
+        }
+        fits("切り替え")
+        if hidden {
+            #expect(m.window.contentView!.frame.width < 810, "\(m.widths)")
+            m.controller.focusBoards(nil)
+            m.window.layoutIfNeeded()
+            // 窓をずらすのは、広がった後の1拍後
+            try await m.wait { m.window.frame.maxX <= visible.maxX }
+            fits("出した後")
+            #expect(m.width(m.controller.sidebar) >= 170, "\(m.widths)")
+        }
+        try await m.arrange(.top)
+        #expect(m.window.contentMinSize.width == 0, "\(m.window.contentMinSize)")
+    }
+
+    @Test(arguments: [false, true]) func 検索欄に入力中に並べ方を変えても入力先と変換中の文字を保つ(marked: Bool) async throws {
+        let m = Main(); defer { m.clean() }
+        m.window.setContentSize(NSSize(width: 1400, height: 720))
+        for from in positions {
+            for to in positions where to != from {
+                try await m.arrange(from)
+                #expect(m.window.makeFirstResponder(m.search))
+                let editor = try #require(m.search.currentEditor() as? NSTextView)
+                editor.selectAll(nil)
+                editor.insertText("すれ", replacementRange: editor.selectedRange())
+                // 変換を始めると、まだ届いていない絞り込みは取り消される
+                try await m.wait { m.model.filter == "すれ" }
+                if marked {
+                    editor.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0),
+                                         replacementRange: NSRange(location: NSNotFound, length: 0))
+                } else {
+                    editor.setSelectedRange(NSRange(location: 1, length: 1))
+                }
+                let text = editor.string, selected = editor.selectedRange(), filter = m.model.filter
+                try await m.arrange(to)
+                let now = m.search.currentEditor() as? NSTextView
+                let kept = now != nil && m.window.firstResponder === now
+                #expect(kept && now?.string == text && now?.selectedRange() == selected
+                        && now?.hasMarkedText() == marked && m.model.filter == filter,
+                        "\(from)→\(to) kept=\(kept) responder=\(type(of: m.window.firstResponder!)) \(String(describing: now?.string)) \(String(describing: now?.selectedRange())) filter=\(m.model.filter)")
+            }
+        }
+    }
+
+    @Test(arguments: [(Preferences.ThreadListPosition.bottom, Preferences.ThreadListPosition.top), (.top, .bottom)])
+    func 上に来る列はツールバーの下に最小の高さを残す(from: Preferences.ThreadListPosition, to: Preferences.ThreadListPosition) async throws {
+        let m = Main(); defer { m.clean() }
+        let defaults = UserDefaults(suiteName: m.suite)!
+        try await m.arrange(from)
+        // from が下ならスレ一覧を、上ならレスを最小にする。setPosition は最小を守らないので、残りを計算する
+        let split = m.content.splitView
+        split.setPosition(split.bounds.height - split.dividerThickness - (from == .bottom ? 140 : 300), ofDividerAt: 0)
+        m.window.layoutIfNeeded()
+        var log = "from=\(from) threads=\(m.height(m.controller.threadList)) posts=\(m.height(m.posts)) saved=\(defaults.double(forKey: "ThreadListHeight"))"
+        var saved: [Double] = []
+        for _ in 0..<3 {
+            for position in [to, from] {
+                try await m.arrange(position)
+                let top = position == .top ? m.controller.threadList : m.posts as NSViewController
+                let inset = top.view.safeAreaInsets.top
+                log += "\n  \(position) threads=\(m.height(m.controller.threadList)) posts=\(m.height(m.posts)) inset=\(inset) saved=\(defaults.double(forKey: "ThreadListHeight"))"
+                saved.append(defaults.double(forKey: "ThreadListHeight"))
+                let threadsMin: CGFloat = position == .top ? 140 + 52 : 140
+                let postsMin: CGFloat = position == .bottom ? 300 + 52 : 300
+                #expect(m.height(m.controller.threadList) >= threadsMin && m.height(m.posts) >= postsMin, "\(log)")
+            }
+        }
+        #expect(Set(saved.dropFirst(2)).count == 1, "\(saved)")
+    }
+
+    @Test(arguments: [CGFloat(150), 192, 260, 330])
+    func 上下の往復で覚えた高さは増えも減りもしない(height: CGFloat) async throws {
+        let m = Main(); defer { m.clean() }
+        let defaults = UserDefaults(suiteName: m.suite)!
+        for from in [Preferences.ThreadListPosition.bottom, .top] {
+            try await m.arrange(from)
+            let split = m.content.splitView
+            // 下の列の大きさは、仕切りの位置からは引き算になる
+            split.setPosition(from == .top ? height - (m.height(m.controller.threadList) - split.arrangedSubviews[0].frame.height)
+                              : split.bounds.height - split.dividerThickness - height, ofDividerAt: 0)
+            m.window.layoutIfNeeded()
+            let saved = defaults.double(forKey: "ThreadListHeight"), shown = m.height(m.controller.threadList)
+            for _ in 0..<3 {
+                try await m.arrange(from == .top ? .bottom : .top)
+                try await m.arrange(from)
+                #expect(defaults.double(forKey: "ThreadListHeight") == saved && m.height(m.controller.threadList) == shown,
+                        "\(from) \(defaults.double(forKey: "ThreadListHeight")) \(saved) \(m.height(m.controller.threadList)) \(shown)")
+            }
+        }
+    }
+
+    @Test(arguments: [(230.0, 340.0), (0.0, 340.0)])
+    func 前の版で隠していた板一覧は隠したままにする(side: Double, threads: Double) {
+        let m = Main(); defer { m.clean() }
+        UserDefaults.standard.set(["0.000000, 0.000000, \(side), 720.000000, YES, NO",
+                                   "0.000000, 0.000000, \(threads), 720.000000, NO, NO",
+                                   "341.000000, 0.000000, 799.000000, 720.000000, NO, NO"],
+                                  forKey: "NSSplitView Subview Frames MainSplit")
+        let old = Main(keepsLayout: true); defer { old.clean() }
+        old.window.layoutIfNeeded()
+        #expect(old.outer.splitViewItems[0].isCollapsed, "\(old.widths)")
+        #expect(abs(old.width(old.controller.threadList) - threads) < 1, "\(old.widths)")
+        old.controller.focusBoards(nil)
+        old.window.layoutIfNeeded()
+        #expect(old.width(old.controller.sidebar) >= 170 && (side < 170 || abs(old.width(old.controller.sidebar) - side) < 1),
+                "\(old.widths)")
+    }
+}

@@ -40,24 +40,16 @@ final class ContentSplitViewController: NSSplitViewController {
         splitView.isVertical = isSideBySide
         threads.minimumThickness = isSideBySide ? 260 : 140
         // 上下では、タブと題名と書き込み欄を引いても読める高さ
-        posts.minimumThickness = isSideBySide ? 380 : 300
+        // AppKit はスレ一覧の最小の高さにはツールバーの下の分を足すが、レスには足さない
+        posts.minimumThickness = isSideBySide ? 380 : 300 + (new == .bottom ? view.safeAreaInsets.top : 0)
         insertSplitViewItem(threads, at: isFirst ? 0 : 1)
         if let window = view.window {
             // 低くした窓から上下に切り替えると分割の制約が破れてつぶれるので、高さは窓にも持たせる
-            // 上の列の最小の高さには、ツールバーの下の分が足される
             let height = isSideBySide ? 0 : threads.minimumThickness + posts.minimumThickness + splitView.dividerThickness
-                + view.safeAreaInsets.top
+                + (new == .top ? view.safeAreaInsets.top : 0)
             window.contentMinSize.height = height
             if let content = window.contentView?.frame.size, content.height < height {
-                let top = window.frame.maxY
                 window.setContentSize(NSSize(width: content.width, height: height))
-                if let visible = window.screen?.visibleFrame {
-                    // 上の端を保って下へ広げ、画面に収まらない分は上へずらす
-                    var frame = window.frame
-                    frame.size.height = min(frame.height, visible.height)
-                    frame.origin.y = max(visible.minY, min(top, visible.maxY) - frame.height)
-                    window.setFrame(frame, display: false)
-                }
             }
         }
         view.window?.layoutIfNeeded()

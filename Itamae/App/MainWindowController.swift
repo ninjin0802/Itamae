@@ -84,8 +84,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         content = ContentSplitViewController(threads: threadList, posts: posts, defaults: defaults)
         split.splitViewItems = [sidebarItem, NSSplitViewItem(viewController: content)]
         // 前の版は 3 つの列をまとめて保存していた
+        // 各列は "x, y, 幅, 高さ, 隠れているか, …"
         let old = (UserDefaults.standard.stringArray(forKey: "NSSplitView Subview Frames MainSplit") ?? [])
-            .compactMap { Double($0.split(separator: ",").dropFirst(2).first?.trimmingCharacters(in: .whitespaces) ?? "") }
+            .map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
 
         let window = MainWindow(contentViewController: split)
         window.title = "いたまえ"
@@ -99,9 +100,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         split.splitView.setPosition(190, ofDividerAt: 0)
         split.splitView.autosaveName = "MainSplit"
         window.setFrameAutosaveName("Main")
-        if old.count == 3 {
-            split.splitView.setPosition(old[0], ofDividerAt: 0)
-            content.inherit(width: old[1])
+        if old.count == 3, old.allSatisfy({ $0.count > 4 }) {
+            if let width = Double(old[0][2]), width >= sidebarItem.minimumThickness {
+                split.splitView.setPosition(width, ofDividerAt: 0)
+            }
+            if old[0][4] == "YES" { sidebarItem.isCollapsed = true }
+            if let width = Double(old[1][2]) { content.inherit(width: width) }
         }
         super.init(window: window)
 
@@ -239,6 +243,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         if model.thread?.id == id { posts.openCompose() }
     }
 
+    // MARK: - 画面に収める
+
+    // 並べ方を変えたり板一覧を出したりすると、分割の最小の大きさまで窓が広がる。
+    // レイアウトの途中で呼ばれるので、大きさは変えず位置だけを動かす
+    func windowDidResize(_ notification: Notification) {
+        guard let window, !window.inLiveResize, let visible = window.screen?.visibleFrame else { return }
+        let frame = window.frame
+        let origin = NSPoint(x: max(visible.minX, min(frame.minX, visible.maxX - frame.width)),
+                             y: max(visible.minY, min(frame.minY, visible.maxY - frame.height)))
+        if origin != frame.origin { window.setFrameOrigin(origin) }
+    }
+
     // MARK: - 見えているか
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -267,6 +283,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     private func arrange(_ position: Preferences.ThreadListPosition) {
         guard content.position != position, let toolbar = window?.toolbar else { return }
+        // 検索欄は外すと入力先が外れるので置いたままにし、ほかの項目を入れ直す
+        let fixed = [.toggleSidebar, .sidebarTrackingSeparator, Item.search]
         // 区切りは縦の分割にしか付けられないので、向きを変える前に外す
         if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Item.posts }) { toolbar.removeItem(at: index) }
         // 行の高さと上の余白が変わるので、スレ一覧は先頭の行で読んでいる所を覚える
@@ -283,12 +301,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             posts.view.layoutSubtreeIfNeeded()
             posts.follow()
         }
-        for (index, identifier) in identifiers(position).enumerated() {
-            let items = toolbar.items
-            if index < items.count, items[index].itemIdentifier == identifier { continue }
-            if let old = items.indices.first(where: { $0 > index && items[$0].itemIdentifier == identifier }) {
-                toolbar.removeItem(at: old)
-            }
+        for index in toolbar.items.indices.reversed() where !fixed.contains(toolbar.items[index].itemIdentifier) {
+            toolbar.removeItem(at: index)
+        }
+        for (index, identifier) in identifiers(position).enumerated() where !fixed.contains(identifier) {
             toolbar.insertItem(withItemIdentifier: identifier, at: index)
         }
     }
