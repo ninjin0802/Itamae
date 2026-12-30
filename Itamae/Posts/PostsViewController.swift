@@ -8,8 +8,10 @@ private let cardPadding = NSSize(width: 16, height: 12)
 final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
     var didLayoutViewport: () -> Void = {}
-    var willStartLiveResize: () -> Void = {}
-    var didEndLiveResize: () -> Void = {}
+    /// 今の位置を覚え、戻す処理を返す
+    var holdPosition: () -> () -> Void = { {} }
+    /// 利用者がキーかホイールを使った
+    var userMoved: () -> Void = {}
     /// `⌘` を押しながらのクリックを処理したら true
     var commandClick: (NSPoint) -> Bool = { _ in false }
     /// 右クリックのメニューに項目を足す入口
@@ -23,6 +25,7 @@ final class PostTextView: NSTextView {
 
     // ページ送りは後から動くことがあるので、キーの意味と実際の位置の両方を見る
     override func keyDown(with event: NSEvent) {
+        userMoved()
         if event.keyCode == 53, escape() { return }
         let before = visibleRect.minY
         // ↑、Page Up、Home、⇧Space
@@ -48,14 +51,11 @@ final class PostTextView: NSTextView {
 
     override func scrollToEndOfDocument(_ sender: Any?) { moveToEnd() }
 
-    override func viewWillStartLiveResize() {
-        super.viewWillStartLiveResize()
-        willStartLiveResize()
-    }
-
+    // AppKit はこの中で本文を送る（先頭では1行目が上端へ来る）ので、直前の位置へ戻す
     override func viewDidEndLiveResize() {
+        let restore = holdPosition()
         super.viewDidEndLiveResize()
-        didEndLiveResize()
+        restore()
     }
 
     override func moveToBeginningOfDocument(_ sender: Any?) { moveToStart() }
@@ -146,11 +146,13 @@ private final class ReplyButton: NSButton {
 /// 段のあるマウスのホイールは live scroll の通知が来ないことがあるので、ここで受ける
 private final class PostScrollView: NSScrollView {
     var wheeledUp: () -> Void = {}
+    var wheeled: () -> Void = {}
 
     // scrollWheel を足しても、滑らかなスクロールを保つ
     override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
     override func scrollWheel(with event: NSEvent) {
+        wheeled()
         // 指の操作は live scroll の通知で見る。動きは後から付くことがあるので、回した向きで決める
         if event.phase.isEmpty, event.momentumPhase.isEmpty, event.scrollingDeltaY > 0, contentView.bounds.minY > 0 {
             wheeledUp()
@@ -316,7 +318,6 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
-    private var liveAnchor: Anchor?
     /// 最後に戻した基準と、戻した先の位置
     private var restored: (anchor: Anchor, y: CGFloat)?
     /// 画面に出ている文字の配置から取ったカード。表示の順に並ぶ
@@ -449,15 +450,16 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
             self?.drawCards(in: $0)
             self?.find.drawHighlights(in: $0)
         }
-        // 窓のドラッグや板一覧の開閉の終わりに AppKit が本文を送る（先頭では1行目が上端へ来る）ので、始めの位置へ戻す
-        text.willStartLiveResize = { [weak self] in
-            guard let self else { return }
-            liveAnchor = topPost() ?? order.first.flatMap { number in headTop(number).map { (number, $0 - clip.bounds.minY) } }
+        // 組み直しを待っている間は、待っている基準が読んでいた所
+        text.holdPosition = { [weak self] in
+            guard let self, !isFollowing else { return {} }
+            let anchor = resizeAnchor ?? topPost()
+                ?? order.first.flatMap { number in headTop(number).map { (number, $0 - clip.bounds.minY) } }
+            return { self.restore(anchor) }
         }
-        text.didEndLiveResize = { [weak self] in
-            guard let self, !isFollowing else { return }
-            restore(liveAnchor)
-        }
+        // 利用者が動かしたら、待っている基準は古い
+        text.userMoved = { [weak self] in self?.resizeAnchor = nil }
+        (scroll as? PostScrollView)?.wheeled = text.userMoved
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
         text.moveToStart = { [weak self] in self?.jumpToStart() }
         text.didLayoutViewport = { [weak self] in
@@ -540,10 +542,12 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         resizeTask?.cancel()
         let finish = { [weak self] in
             guard let self else { return }
+            // 待つ間に動いていれば基準は捨てられているので、組み直す前の今の位置を使う
+            let anchor = resizeAnchor ?? topPost()
             // 字下げの上限と、アスキーアートの縮め方は幅で変わる
             if !posts.isEmpty, isTree && builtLimit != indentLimit || hasArt && builtWidth != textWidth { rebuild() }
             finishLayout()
-            restore(resizeAnchor)
+            restore(anchor)
             resizeAnchor = nil
         }
         // 1000 レスの配置し直しは 0.2 秒ほどかかるので、ドラッグ中は止まるまで待つ
@@ -888,6 +892,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     }
 
     @objc private func liveScrollStarted() {
+        resizeAnchor = nil
         if isAnimating {
             isAnimating = false
             stopAnimation(scroll)
@@ -1157,6 +1162,8 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
 
     /// 移る → 画面を配置する → 実際の位置を見て直す。画面に置くまで、移る先は見積もりのことがある
     private func move(to target: () -> CGFloat?) {
+        // 移った先より前の基準へ戻さない
+        resizeAnchor = nil
         for _ in 0..<5 {
             // TextKit は画面の外の配置を捨てることがある
             if target() == nil { finishLayout() }

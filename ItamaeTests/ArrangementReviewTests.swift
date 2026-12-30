@@ -71,12 +71,40 @@ extension ToolbarTests {
         for _ in 0..<2 {
             let width = m.width(m.posts), hidden = m.outer.splitViewItems[0].isCollapsed
             m.controller.toggleBoards(nil)
-            try await m.wait { m.outer.splitViewItems[0].isCollapsed != hidden && abs(m.width(m.posts) - width) > 100 }
-            // 動きが終わってから戻るので待つ
-            try await Task.sleep(for: .milliseconds(600))
+            // 位置は動きの終わりに戻るので、ライブリサイズが終わるまで待つ
+            try await m.wait {
+                m.outer.splitViewItems[0].isCollapsed != hidden && abs(m.width(m.posts) - width) > 100
+                    && !m.posts.text.inLiveResize
+            }
             #expect(start == 0 ? m.y == 0 : abs(m.posts.top(of: number)! - m.y - gap) < 1,
                     "hidden=\(!hidden) y=\(m.y) gap=\(m.posts.top(of: number)! - m.y) before=\(gap) \(m.widths)")
         }
+    }
+
+    // 動きの長さに頼らないように、始まりと終わりの知らせを直接送る
+    @Test(arguments: ["scroll", "end", "thread"])
+    func ライブリサイズの間に動いたら前の位置へ戻さない(move: String) async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.open(200)
+        m.window.layoutIfNeeded()
+        m.scroll(to: 400)
+        m.posts.text.viewWillStartLiveResize()
+        switch move {
+        case "scroll":
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: m.posts.scroll)
+            m.scroll(to: 900)
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: m.posts.scroll)
+        case "end":
+            m.posts.text.moveToEndOfDocument(nil)
+        default:
+            await m.transport.set(datURL(viewB), dat(100))
+            await m.model.open(viewB, host: host)
+            try await m.wait { m.posts.ranges.count == 100 }
+        }
+        let y = m.y
+        #expect(abs(y - 400) > 100)
+        m.posts.text.viewDidEndLiveResize()
+        #expect(abs(m.y - y) < 1, "\(move) \(m.y) \(y)")
     }
 
     // 利用者が Mac を使っているので実際には全画面にせず、前後の知らせだけを送る
