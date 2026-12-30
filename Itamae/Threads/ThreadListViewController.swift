@@ -37,7 +37,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     private(set) var rows: [ThreadRow] = []
     var isBoardsHidden = false { didSet { if selection == nil { placeholder.stringValue = guide } } }
     private var guide: String {
-        isBoardsHidden ? "板一覧を表示して（⌃⌘S）、板を選んでください" : "左の一覧から板を選んでください"
+        isBoardsHidden ? "板一覧を表示して\(preferences.hint(.toggleBoards))、板を選んでください" : "左の一覧から板を選んでください"
     }
     private var compact = false
     private var accent: String?

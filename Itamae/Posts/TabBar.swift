@@ -114,7 +114,7 @@ final class TabBar: NSView {
         addSubview(scroll)
         add.isBordered = false
         add.setAccessibilityLabel("新しいタブ")
-        add.toolTip = "新しいタブ（⌘T）"
+        add.toolTip = "新しいタブ（\(Command.newTab.initial.display)）"
         add.target = self
         add.action = #selector(addTab)
         add.translatesAutoresizingMaskIntoConstraints = false
