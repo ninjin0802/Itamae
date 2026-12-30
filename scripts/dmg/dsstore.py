@@ -26,5 +26,5 @@ with DSStore.open(out, "w+") as d:
         "backgroundImageAlias": background.to_bytes(),
     }
     d["."]["icvl"] = ("type", b"icnv")
-    d["Itamae.app"]["Iloc"] = (180, 200)
-    d["Applications"]["Iloc"] = (480, 200)
+    d["Itamae.app"]["Iloc"] = (180, 170)
+    d["Applications"]["Iloc"] = (480, 170)
