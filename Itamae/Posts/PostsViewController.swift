@@ -1,6 +1,8 @@
 import AppKit
+import AVKit
 import ItamaeCore
 import Observation
+import WebKit
 
 private let cardPadding = NSSize(width: 16, height: 12)
 
@@ -22,6 +24,8 @@ final class PostTextView: NSTextView {
     var userScrolledUp: () -> Void = {}
     /// Esc を使ったら true
     var escape: () -> Bool = { false }
+    /// この列の view
+    var column: () -> NSView? = { nil }
 
     // ページ送りは後から動くことがあるので、キーの意味と実際の位置の両方を見る
     override func keyDown(with event: NSEvent) {
@@ -33,6 +37,45 @@ final class PostTextView: NSTextView {
             || (event.keyCode == 49 && event.modifierFlags.contains(.shift)) { userScrolledUp() }
         super.keyDown(with: event)
         if visibleRect.minY < before - 1 { userScrolledUp() }
+    }
+
+    // NSTextView は上に重なる物（子のボタン、書き込み欄、ポップアップ）の上でも縦棒にする
+    override func mouseMoved(with event: NSEvent) {
+        let hit = hit(event)
+        if setOverlayCursor(event, hit) { return }
+        super.mouseMoved(with: event)
+        // 上の物から本文へ戻ったときに、矢印が残らないようにする。境目や列の外では足さない
+        if hit === self, let update = NSEvent.enterExitEvent(
+            with: .cursorUpdate, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, eventNumber: 0,
+            trackingNumber: 0, userData: nil) { super.cursorUpdate(with: update) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if !setOverlayCursor(event, hit(event)) { super.cursorUpdate(with: event) }
+    }
+
+    private func hit(_ event: NSEvent) -> NSView? {
+        window?.contentView?.superview?.hitTest(event.locationInWindow)
+    }
+
+    /// ポインタが本文に重なる物の上なら、その物のカーソルにして true
+    private func setOverlayCursor(_ event: NSEvent, _ hit: NSView?) -> Bool {
+        // 列の境目（祖先に当たる）と列の外は、ほかの物のカーソルなので触らない。拡大表示は列の外に載る
+        guard let hit, hit !== self, visibleRect.contains(convert(event.locationInWindow, from: nil)),
+              hit is MediaViewer || column().map(hit.isDescendant(of:)) == true
+        else { return false }
+        let views = sequence(first: hit, next: \.superview)
+        // 埋め込みのプレーヤーは、自分でカーソルを変える
+        if views.contains(where: { $0 is WKWebView || $0 is AVPlayerView }) { return true }
+        if views.contains(where: { $0 is MediaView }) {
+            NSCursor.pointingHand.set()
+        } else if (hit as? NSText)?.isSelectable == true || (hit as? NSTextField)?.isEditable == true {
+            NSCursor.iBeam.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+        return true
     }
 
     // ドラッグでの選択は、離すまでこの中で動く
@@ -424,6 +467,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         text.isRichText = false
         text.backgroundColor = .postPage
         text.userScrolledUp = { [weak self] in self?.stopFollowing() }
+        text.column = { [weak self] in self?.view }
         (scroll as? PostScrollView)?.wheeledUp = { [weak self] in self?.stopFollowing() }
         for (name, action) in [(NSScrollView.willStartLiveScrollNotification, #selector(liveScrollStarted)),
                                (NSScrollView.didLiveScrollNotification, #selector(liveScrolled))] {
