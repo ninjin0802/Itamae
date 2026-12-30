@@ -6,9 +6,12 @@ import Observation
     enum Appearance: String, CaseIterable { case auto, light, dark }
     enum LineSpacing: String, CaseIterable { case narrow, standard, wide }
     enum MediaDisplay: String, CaseIterable { case all, known, none }
+    /// レスはその反対側
+    enum ThreadListPosition: String, CaseIterable { case left, top, right, bottom }
     private enum Key: String, CaseIterable {
         case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, threadAscending, showsTree
         case autoRefresh, refreshInterval, mediaDisplay, hidesNG, notifiesReplies
+        case threadListPosition
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
@@ -30,6 +33,7 @@ import Observation
     var threadSort: ThreadSort { didSet { save(threadSort.rawValue, .threadSort) } }
     var threadAscending: Bool { didSet { save(threadAscending, .threadAscending) } }
 
+    var threadListPosition: ThreadListPosition { didSet { save(threadListPosition.rawValue, .threadListPosition) } }
     var showsTree: Bool { didSet { save(showsTree, .showsTree) } }
     var autoRefresh: Bool { didSet { save(autoRefresh, .autoRefresh) } }
     /// 開いているスレの自動更新の秒数
@@ -58,6 +62,7 @@ import Observation
         compactRows = defaults.bool(forKey: Key.compactRows.rawValue)
         threadSort = string(.threadSort).flatMap(ThreadSort.init) ?? .momentum
         threadAscending = defaults.bool(forKey: Key.threadAscending.rawValue)
+        threadListPosition = string(.threadListPosition).flatMap(ThreadListPosition.init) ?? .left
         showsTree = defaults.bool(forKey: Key.showsTree.rawValue)
         autoRefresh = defaults.object(forKey: Key.autoRefresh.rawValue) as? Bool ?? true
         refreshInterval = Self.seconds(defaults.object(forKey: Key.refreshInterval.rawValue) as? Double ?? 5)
@@ -77,6 +82,7 @@ import Observation
         compactRows = initial.compactRows
         threadSort = initial.threadSort
         threadAscending = initial.threadAscending
+        threadListPosition = initial.threadListPosition
         showsTree = initial.showsTree
         autoRefresh = initial.autoRefresh
         refreshInterval = initial.refreshInterval

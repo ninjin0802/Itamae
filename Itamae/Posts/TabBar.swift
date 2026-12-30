@@ -34,6 +34,8 @@ final class TabItem: NSView {
             mark.textColor = .secondaryLabelColor
             views.insert(mark, at: 1)
         }
+        // 広がるのは題名だけ。同じ強さだと×や印が広がって、×が真ん中に出ることがある
+        views.dropFirst().forEach { $0.setContentHuggingPriority(.required, for: .horizontal) }
         let stack = NSStackView(views: views)
         stack.spacing = 4
         // 題名を広げて、×を右端に置く
@@ -82,7 +84,7 @@ final class TabItem: NSView {
     }
 }
 
-/// レスの列の上のタブ。タブが1つのときは出さない
+/// レスの列の上のタブ。タブがなければ出さない
 final class TabBar: NSView {
     private struct State: Equatable, Sendable {
         let titles: [String]
@@ -93,6 +95,9 @@ final class TabBar: NSView {
     private let model: AppModel
     private let strip = NSStackView()
     private let scroll = NSScrollView()
+    /// 横へ送る範囲の外に置き、タブが多くても見えるようにする
+    let add = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "新しいタブ")!,
+                       target: nil, action: nil)
     private var shown: State?
     var items: [TabItem] { strip.arrangedSubviews.compactMap { $0 as? TabItem } }
 
@@ -107,6 +112,13 @@ final class TabBar: NSView {
         scroll.verticalScrollElasticity = .none
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+        add.isBordered = false
+        add.setAccessibilityLabel("新しいタブ")
+        add.toolTip = "新しいタブ（⌘T）"
+        add.target = self
+        add.action = #selector(addTab)
+        add.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(add)
         // 幅が足りる間は列いっぱいに分け、足りなければ 110 pt ずつにして横へ送る
         let fill = strip.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
         fill.priority = .defaultHigh
@@ -114,7 +126,10 @@ final class TabBar: NSView {
             scroll.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            scroll.trailingAnchor.constraint(equalTo: add.leadingAnchor, constant: -4),
+            add.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            add.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            add.widthAnchor.constraint(equalToConstant: 24),
             scroll.heightAnchor.constraint(equalToConstant: 24),
             strip.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             strip.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
@@ -143,7 +158,7 @@ final class TabBar: NSView {
     private func render(_ state: State) {
         guard state != shown else { return }
         shown = state
-        isHidden = state.titles.count < 2
+        isHidden = state.titles.isEmpty
         items.forEach { $0.removeFromSuperview() }
         for (index, title) in state.titles.enumerated() {
             let item = TabItem(title: title, isSelected: index == state.selected, isGone: state.gone[index])
@@ -162,6 +177,8 @@ final class TabBar: NSView {
     private func move(_ index: Int, to x: CGFloat) {
         model.moveTab(from: index, to: items.firstIndex { x < $0.frame.maxX } ?? items.count - 1)
     }
+
+    @objc private func addTab() { model.newTab() }
 
     @objc private func closeTab(_ sender: NSButton) {
         let index = sender.tag

@@ -64,6 +64,7 @@ import AppKit
             window.setFrameAutosaveName("")
             window.isRestorable = false
             (window.contentViewController as? NSSplitViewController)?.splitView.autosaveName = nil
+            window.contentViewController?.children.compactMap { $0 as? ContentSplitViewController }.forEach { $0.forget() }
             window.orderOut(nil)
         }
     }

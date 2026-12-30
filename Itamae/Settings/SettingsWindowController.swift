@@ -40,6 +40,7 @@ final class SettingsWindowController: NSWindowController {
         let spacing: Preferences.LineSpacing
         let accent: String?
         let compact: Bool
+        let position: Preferences.ThreadListPosition
         let sort: ThreadSort
         let ascending: Bool
         let media: Preferences.MediaDisplay
@@ -60,6 +61,7 @@ final class SettingsWindowController: NSWindowController {
     let tabs = NSTabViewController()
     let appearance = NSPopUpButton(), font = NSPopUpButton(), spacing = NSPopUpButton(), accent = NSPopUpButton()
     let rows = NSPopUpButton(), sort = NSPopUpButton(), direction = NSPopUpButton(), media = NSPopUpButton()
+    let position = NSPopUpButton()
     let size = NSStepper()
     let interval = NSSlider()
     let intervalLabel = NSTextField(labelWithString: "")
@@ -88,7 +90,7 @@ final class SettingsWindowController: NSWindowController {
             ("外観", appearance), ("本文のフォント", font), ("文字の大きさ", NSStackView(views: [sizeLabel, size])),
             ("行間", spacing), ("強調の色", accent),
         ])
-        addTab("一覧", "list.bullet", [("スレ一覧の行の高さ", rows), ("スレの並び順", sort), ("スレの並びの向き", direction)])
+        addTab("一覧", "list.bullet", [("スレ一覧の位置", position), ("スレ一覧の行の高さ", rows), ("スレの並び順", sort), ("スレの並びの向き", direction)])
         let note = NSTextField(labelWithString: "短くすると 5ch に遮断されることがあります")
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -150,7 +152,7 @@ final class SettingsWindowController: NSWindowController {
 
     private static func state(of p: Preferences) -> State {
         State(appearance: p.appearance, fontName: p.fontName, fontSize: p.fontSize, spacing: p.lineSpacing,
-              accent: p.accent, compact: p.compactRows, sort: p.threadSort, ascending: p.threadAscending, media: p.mediaDisplay,
+              accent: p.accent, compact: p.compactRows, position: p.threadListPosition, sort: p.threadSort, ascending: p.threadAscending, media: p.mediaDisplay,
               notifies: p.notifiesReplies, interval: p.refreshInterval)
     }
 
@@ -159,6 +161,8 @@ final class SettingsWindowController: NSWindowController {
         spacing.addItems(withTitles: Self.spacings.map(\.1))
         rows.addItems(withTitles: ["標準", "詰める"])
         sort.addItems(withTitles: MainWindowController.sorts.map(\.1))
+
+        position.addItems(withTitles: MainWindowController.positions.map(\.1))
 
         media.addItems(withTitles: Self.mediaDisplays.map(\.1))
 
@@ -193,7 +197,7 @@ final class SettingsWindowController: NSWindowController {
         interval.widthAnchor.constraint(equalToConstant: 180).isActive = true
         interval.setAccessibilityLabel("自動更新の間隔")
 
-        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies, interval] as [NSControl] {
+        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies, interval, position] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -239,6 +243,7 @@ final class SettingsWindowController: NSWindowController {
         spacing.selectItem(at: Self.spacings.firstIndex { $0.0 == state.spacing } ?? 1)
         accent.selectItem(at: state.accent.map { accent.indexOfItem(withRepresentedObject: $0) } ?? 0)
         rows.selectItem(at: state.compact ? 1 : 0)
+        position.selectItem(at: MainWindowController.positions.firstIndex { $0.0 == state.position } ?? 0)
         sort.selectItem(at: MainWindowController.sorts.firstIndex { $0.0 == state.sort } ?? 0)
         direction.removeAllItems()
         direction.addItems(withTitles: MainWindowController.directions(state.sort))
@@ -265,6 +270,7 @@ final class SettingsWindowController: NSWindowController {
         case spacing: preferences.lineSpacing = Self.spacings[spacing.indexOfSelectedItem].0
         case accent: preferences.accent = accent.selectedItem?.representedObject as? String
         case rows: preferences.compactRows = rows.indexOfSelectedItem == 1
+        case position: preferences.threadListPosition = MainWindowController.positions[position.indexOfSelectedItem].0
         case sort: preferences.threadSort = MainWindowController.sorts[sort.indexOfSelectedItem].0
         case direction: preferences.threadAscending = direction.indexOfSelectedItem == 1
         case media: preferences.mediaDisplay = Self.mediaDisplays[media.indexOfSelectedItem].0
