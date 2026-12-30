@@ -56,6 +56,29 @@ extension ToolbarTests {
         #expect(m.window.contentMinSize.width == 0, "\(m.window.contentMinSize)")
     }
 
+    // 開閉の動きの間はライブリサイズになるので、動きの付く開閉で確かめる
+    @Test(arguments: [CGFloat(0), 400])
+    func 板一覧を開閉しても読んでいる位置が変わらない(start: CGFloat) async throws {
+        let m = Main(); defer { m.clean() }
+        m.window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        m.window.orderBack(nil)
+        defer { m.window.orderOut(nil) }
+        try await m.open(200)
+        m.window.layoutIfNeeded()
+        m.scroll(to: start)
+        let number = try #require(m.posts.order.last { m.posts.top(of: $0)! <= start + 40 })
+        let gap = m.posts.top(of: number)! - m.y
+        for _ in 0..<2 {
+            let width = m.width(m.posts), hidden = m.outer.splitViewItems[0].isCollapsed
+            m.controller.toggleBoards(nil)
+            try await m.wait { m.outer.splitViewItems[0].isCollapsed != hidden && abs(m.width(m.posts) - width) > 100 }
+            // 動きが終わってから戻るので待つ
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(start == 0 ? m.y == 0 : abs(m.posts.top(of: number)! - m.y - gap) < 1,
+                    "hidden=\(!hidden) y=\(m.y) gap=\(m.posts.top(of: number)! - m.y) before=\(gap) \(m.widths)")
+        }
+    }
+
     // 利用者が Mac を使っているので実際には全画面にせず、前後の知らせだけを送る
     @Test func 全画面の間と出入りの途中は窓を動かさない() throws {
         let m = Main(); defer { m.clean() }

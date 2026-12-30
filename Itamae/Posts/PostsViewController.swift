@@ -8,6 +8,8 @@ private let cardPadding = NSSize(width: 16, height: 12)
 final class PostTextView: NSTextView {
     var drawCards: (NSRect) -> Void = { _ in }
     var didLayoutViewport: () -> Void = {}
+    var willStartLiveResize: () -> Void = {}
+    var didEndLiveResize: () -> Void = {}
     /// `⌘` を押しながらのクリックを処理したら true
     var commandClick: (NSPoint) -> Bool = { _ in false }
     /// 右クリックのメニューに項目を足す入口
@@ -45,6 +47,16 @@ final class PostTextView: NSTextView {
     }
 
     override func scrollToEndOfDocument(_ sender: Any?) { moveToEnd() }
+
+    override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        willStartLiveResize()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        didEndLiveResize()
+    }
 
     override func moveToBeginningOfDocument(_ sender: Any?) { moveToStart() }
 
@@ -304,6 +316,7 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
     var readWait: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
     private var resizeTask: Task<Void, Never>?
     private var resizeAnchor: Anchor?
+    private var liveAnchor: Anchor?
     /// 最後に戻した基準と、戻した先の位置
     private var restored: (anchor: Anchor, y: CGFloat)?
     /// 画面に出ている文字の配置から取ったカード。表示の順に並ぶ
@@ -435,6 +448,15 @@ final class PostsViewController: NSViewController, NSTextViewDelegate, NSMenuIte
         text.drawCards = { [weak self] in
             self?.drawCards(in: $0)
             self?.find.drawHighlights(in: $0)
+        }
+        // 窓のドラッグや板一覧の開閉の終わりに AppKit が本文を送る（先頭では1行目が上端へ来る）ので、始めの位置へ戻す
+        text.willStartLiveResize = { [weak self] in
+            guard let self else { return }
+            liveAnchor = topPost() ?? order.first.flatMap { number in headTop(number).map { (number, $0 - clip.bounds.minY) } }
+        }
+        text.didEndLiveResize = { [weak self] in
+            guard let self, !isFollowing else { return }
+            restore(liveAnchor)
         }
         text.moveToEnd = { [weak self] in self?.move { self?.endTop() } }
         text.moveToStart = { [weak self] in self?.jumpToStart() }
