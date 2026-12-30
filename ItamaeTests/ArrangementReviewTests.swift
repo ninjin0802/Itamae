@@ -56,6 +56,57 @@ extension ToolbarTests {
         #expect(m.window.contentMinSize.width == 0, "\(m.window.contentMinSize)")
     }
 
+    // 開閉の動きの間はライブリサイズになるので、動きの付く開閉で確かめる
+    @Test(arguments: [CGFloat(0), 400])
+    func 板一覧を開閉しても読んでいる位置が変わらない(start: CGFloat) async throws {
+        let m = Main(); defer { m.clean() }
+        m.window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        m.window.orderBack(nil)
+        defer { m.window.orderOut(nil) }
+        try await m.open(200)
+        m.window.layoutIfNeeded()
+        m.scroll(to: start)
+        let number = try #require(m.posts.order.last { m.posts.top(of: $0)! <= start + 40 })
+        let gap = m.posts.top(of: number)! - m.y
+        for _ in 0..<2 {
+            let width = m.width(m.posts), hidden = m.outer.splitViewItems[0].isCollapsed
+            m.controller.toggleBoards(nil)
+            // 位置は動きの終わりに戻るので、ライブリサイズが終わるまで待つ
+            try await m.wait {
+                m.outer.splitViewItems[0].isCollapsed != hidden && abs(m.width(m.posts) - width) > 100
+                    && !m.posts.text.inLiveResize
+            }
+            #expect(start == 0 ? m.y == 0 : abs(m.posts.top(of: number)! - m.y - gap) < 1,
+                    "hidden=\(!hidden) y=\(m.y) gap=\(m.posts.top(of: number)! - m.y) before=\(gap) \(m.widths)")
+        }
+    }
+
+    // 動きの長さに頼らないように、始まりと終わりの知らせを直接送る
+    @Test(arguments: ["scroll", "end", "thread"])
+    func ライブリサイズの間に動いたら前の位置へ戻さない(move: String) async throws {
+        let m = Main(); defer { m.clean() }
+        try await m.open(200)
+        m.window.layoutIfNeeded()
+        m.scroll(to: 400)
+        m.posts.text.viewWillStartLiveResize()
+        switch move {
+        case "scroll":
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: m.posts.scroll)
+            m.scroll(to: 900)
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: m.posts.scroll)
+        case "end":
+            m.posts.text.moveToEndOfDocument(nil)
+        default:
+            await m.transport.set(datURL(viewB), dat(100))
+            await m.model.open(viewB, host: host)
+            try await m.wait { m.posts.ranges.count == 100 }
+        }
+        let y = m.y
+        #expect(abs(y - 400) > 100)
+        m.posts.text.viewDidEndLiveResize()
+        #expect(abs(m.y - y) < 1, "\(move) \(m.y) \(y)")
+    }
+
     // 利用者が Mac を使っているので実際には全画面にせず、前後の知らせだけを送る
     @Test func 全画面の間と出入りの途中は窓を動かさない() throws {
         let m = Main(); defer { m.clean() }

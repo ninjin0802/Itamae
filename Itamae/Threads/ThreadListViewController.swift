@@ -35,6 +35,10 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
     let delay = SelectionDelay()
     let placeholder = NSTextField(wrappingLabelWithString: "")
     private(set) var rows: [ThreadRow] = []
+    var isBoardsHidden = false { didSet { if selection == nil { placeholder.stringValue = guide } } }
+    private var guide: String {
+        isBoardsHidden ? "板一覧を表示して（⌃⌘S）、板を選んでください" : "左の一覧から板を選んでください"
+    }
     private var compact = false
     private var accent: String?
     private var order = ""
@@ -140,7 +144,7 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
         }
-        placeholder.stringValue = Self.placeholder(state)
+        placeholder.stringValue = Self.placeholder(state, guide: guide)
         placeholder.isHidden = placeholder.stringValue.isEmpty
     }
 
@@ -182,8 +186,8 @@ final class ThreadListViewController: NSViewController, NSTableViewDataSource, N
         if abs(y - held.y) < 0.5 { scrollToHeld() } else { self.held = nil }
     }
 
-    private static func placeholder(_ state: State) -> String {
-        guard let selection = state.selection else { return "左の一覧から板を選んでください" }
+    private static func placeholder(_ state: State, guide: String) -> String {
+        guard let selection = state.selection else { return guide }
         if !state.rows.isEmpty { return "" }
         if state.isFiltering { return "一致するスレはありません" }
         if state.isLoading { return "読み込んでいます…" }
