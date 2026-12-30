@@ -92,6 +92,17 @@ extension ToolbarTests {
     }
 
     // 分割の位置は、出ているウインドウでだけ書かれる。動きの付く開閉は画面外では終わらないので、直接切り替える。
+    @Test func 板一覧を隠している間は案内文に出し方を書く() async throws {
+        let m = Main(); defer { m.clean() }
+        m.controller.threadList.loadViewIfNeeded()
+        let placeholder = m.controller.threadList.placeholder
+        try await m.wait { placeholder.stringValue == "左の一覧から板を選んでください" }
+        for (hidden, text) in [(true, "板一覧を表示して（⌃⌘S）、板を選んでください"), (false, "左の一覧から板を選んでください")] {
+            m.split.splitViewItems[0].isCollapsed = hidden
+            try await m.wait { placeholder.stringValue == text }
+        }
+    }
+
     // 間に await がないので、ほかのテストの窓が同じ名前で保存することはない
     @Test func 隠したことと列の幅は作り直した窓でも保つ() {
         let first = Main(); defer { first.clean() }

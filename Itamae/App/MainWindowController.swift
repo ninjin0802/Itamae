@@ -112,7 +112,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window.delegate = self
         // メニューでもボタンでも仕切りのドラッグでも、隠れた板一覧に入力先を残さない。
         // 隠した後では AppKit が入力先をウインドウに戻しているので、変わる前に見ておく
-        boardsObservation = sidebarItem.observe(\.isCollapsed, options: .prior) { [weak self] _, change in
+        boardsObservation = sidebarItem.observe(\.isCollapsed, options: [.prior, .initial]) { [weak self] _, change in
             let isPrior = change.isPrior
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -120,8 +120,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
                     // 検索欄にいるときの入力先は欄の中の文字入力で、これも板一覧の下にある
                     self.boardsHadFocus =
                         (self.window?.firstResponder as? NSView)?.isDescendant(of: self.sidebar.view) == true
-                } else if self.boardsHadFocus, self.split.splitViewItems[0].isCollapsed {
-                    self.focusThreads(nil)
+                } else {
+                    let isHidden = self.split.splitViewItems[0].isCollapsed
+                    self.threadList.isBoardsHidden = isHidden
+                    if isHidden, self.boardsHadFocus { self.focusThreads(nil) }
                 }
             }
         }
