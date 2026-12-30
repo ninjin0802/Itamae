@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import ItamaeCore
 import Observation
 import WebKit
@@ -66,7 +67,7 @@ final class PostTextView: NSTextView {
         else { return false }
         let views = sequence(first: hit, next: \.superview)
         // 埋め込みのプレーヤーは、自分でカーソルを変える
-        if views.contains(where: { $0 is WKWebView }) { return true }
+        if views.contains(where: { $0 is WKWebView || $0 is AVPlayerView }) { return true }
         if views.contains(where: { $0 is MediaView }) {
             NSCursor.pointingHand.set()
         } else if (hit as? NSText)?.isSelectable == true || (hit as? NSTextField)?.isEditable == true {

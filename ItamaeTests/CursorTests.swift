@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import Testing
 @testable import Itamae
 
@@ -82,6 +83,11 @@ import Testing
             $0.isDescendant(of: text) && text.visibleRect.contains($0.convert(middle($0), to: text))
         })
         #expect(try cursor(s, type, media, middle(media)) === NSCursor.pointingHand)
+        let player = AVPlayerView(frame: media.bounds)
+        player.player = AVPlayer()
+        media.addSubview(player)
+        #expect(try cursor(s, type, player, middle(player)) === NSCursor.crosshair)
+        player.removeFromSuperview()
 
         s.controller.hover(at: try inText(s, ">>1"))
         let popover = try #require(s.controller.popover)
