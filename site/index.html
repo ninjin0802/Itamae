@@ -26,6 +26,7 @@ h1{font-size:clamp(56px,13vw,132px);line-height:1.15;margin:56px 0 0;color:var(-
 .lead{font-size:clamp(20px,3.4vw,30px);margin:8px 0 28px}
 a{color:var(--ai)}
 .dl,#again{font:inherit;border:0;border-radius:99px;padding:14px 34px;background:#1d3f7c;color:#fff}
+.dl{display:inline-block;text-decoration:none}
 #again{background:none;color:var(--ai);border:2px solid currentColor;padding:8px 22px;cursor:pointer}
 .env{margin:10px 0 0;color:var(--sub);font-size:15px}
 .shot{margin:32px 0 0;color:var(--sub)}
@@ -66,13 +67,12 @@ window.Noren && Noren({ id: 'a', panels: 4, gap: 6, slit: .17, hem: 12, valance:
 <img class="icon" src="images/icon.png" width="96" height="96" alt="">
 <h1>いたまえ</h1>
 <p class="lead">Mac で 5ch を、<span style="display:inline-block">軽く、美しく読む。</span></p>
-<!-- 配布を始めたら、次の1行を <a class="dl" href="https://github.com/ninjin0802/Itamae/releases/latest">ダウンロード</a> に差し替える -->
-<button class="dl" disabled>ダウンロード（準備中）</button>
+<a class="dl" href="https://github.com/ninjin0802/Itamae/releases/latest">ダウンロード</a>
 <p class="env">macOS 26 以降、Apple シリコンの Mac</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="images/hero-dark.png"><img src="images/hero-light.png" width="2447" height="1649" fetchpriority="high" alt="いたまえの画面。左に板一覧、中央にスレ一覧、右にレスがカードで並んでいる"></picture><figcaption>画面の板、スレ、書き込み、画像は、すべて撮影用に作った見本です。</figcaption></figure>
 <section class="sell">
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/feature-lightweight-dark.png"><img src="images/feature-lightweight.png" width="1282" height="880" alt="1000レスあるスレの、996番から1000番までを表示した画面" loading="lazy"></picture>
-<div><h2>軽い</h2><p>作り物の1000レスのスレを開いて測ると、メモリは 114MB でした。上限の目標は 300MB です。</p><p class="cond">2026-12-30 の実測。作り物の1000レスのスレ1つ、Apple M5、macOS 27.3.1、リリース用ビルド、裏に開いたウインドウで footprint の3回の中央値。前に見えているウインドウでは増える可能性があります。使い方によっても増えます。</p></div>
+<div><h2>軽い</h2><p>作り物の1000レスのスレを開いて測ると、メモリは 121MB でした。上限の目標は 300MB です。</p><p class="cond">2026-12-30 の実測。作り物の1000レスのスレ1つ、Apple M5、macOS 27.3.1、リリース用ビルド、裏に開いたウインドウで footprint の3回の中央値。前に見えているウインドウでは増える可能性があります。使い方によっても増えます。</p></div>
 </section>
 <section class="sell">
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/feature-tree-dark.png"><img src="images/feature-tree.png" width="1282" height="1118" alt="ツリー表示。2番への返信3番、その返信5番、さらに9番が段になって並んでいる" loading="lazy"></picture>
@@ -87,7 +87,7 @@ window.Noren && Noren({ id: 'a', panels: 4, gap: 6, slit: .17, hem: 12, valance:
 <div><h2>検索と NG</h2><p>スレの中も、全板のスレタイも探せます。</p><p class="more">見たくない ID、名前、語句は NG にできます。</p></div>
 </section>
 <section class="plain"><h2>できること</h2>
-<ul class="menu"><li>板一覧・スレ一覧・レスの3列</li><li>板の名前での絞り込み</li><li>お気に入りの板</li><li>既読位置と新着数</li><li>読んだスレの保存</li><li>スレの並べ替えと絞り込み</li><li>自動更新と自動スクロール</li><li>書き込みとスレ立て</li><li>レスへの返信と引用</li><li>自分のレスの印</li><li>タブ</li><li>全板のスレタイ検索</li><li>自分への返信の通知</li><li>過去ログの印</li><li>アスキーアート用のフォント</li><li>ショートカットキー</li><li>ライトとダーク</li><li>文字や色の設定</li></ul></section>
+<ul class="menu"><li>板一覧・スレ一覧・レスの3列</li><li>板一覧を隠して2列</li><li>スレ一覧の位置（左・上・右・下）</li><li>板の名前での絞り込み</li><li>お気に入りの板</li><li>既読位置と新着数</li><li>読んだスレの保存</li><li>スレの並べ替えと絞り込み</li><li>自動更新と自動スクロール</li><li>書き込みとスレ立て</li><li>レスへの返信と引用</li><li>自分のレスの印</li><li>タブ</li><li>全板のスレタイ検索</li><li>自分への返信の通知</li><li>過去ログの印</li><li>アスキーアート用のフォント</li><li>ショートカットキー</li><li>ライトとダーク</li><li>文字や色の設定</li></ul></section>
 <section class="plain"><h2>入れ方</h2>
 <ol class="steps">
 <li>dmg を開き、<code>Itamae.app</code>（いたまえ）を <code>Applications</code> へドラッグして、開きます。</li>
@@ -96,13 +96,12 @@ window.Noren && Noren({ id: 'a', panels: 4, gap: 6, slit: .17, hem: 12, valance:
 <li>いたまえの「このまま開く」を押します。</li>
 </ol>
 <p>Control キーを押しながら開く方法は使えません（macOS 15 以降）。<a href="https://support.apple.com/en-au/102445">Apple の案内</a></p>
-<p>配布するときは、ここに SHA-256 を載せます。手元の dmg と同じ値か確かめてから開いてください。</p></section>
+<p>SHA-256 は<a href="https://github.com/ninjin0802/Itamae/releases/latest">配布ページ（Release）</a>に載せています。手元の dmg と同じ値か確かめてから開いてください。</p></section>
 <section class="plain"><h2>使う前に</h2>
 <ul class="notes">
 <li><strong>書き込みとスレ立ては、取り消せません。</strong>送る前に内容と宛先を確かめてください。</li>
 <li><strong>画像を読み込むと、置いたサーバーにあなたの IP アドレスが伝わります。</strong></li>
 <li>全板のスレタイ検索では、入力した言葉と IP アドレスが外部の検索サイトに伝わります。</li>
-<li>スレ立ては、実際の掲示板での動作確認がまだです。</li>
 <li>BBSPINK には成人向けの板があります。</li>
 </ul></section>
 </main>
