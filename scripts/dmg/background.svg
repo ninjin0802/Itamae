@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="800" viewBox="0 0 660 400" font-family="Hiragino Maru Gothic ProN">
+<!-- dmg の背景の元。直したら make.sh で作り直す -->
+<rect width="660" height="400" fill="#6c86b4"/>
+<path d="M0 0H130.5V74Q65.25 81 0 74Z" fill="#1d3f7c"/><path d="M0 0H16V76L0 74Z" fill="#000" opacity=".10"/>
+<path d="M133.5 0H262.5V74Q198 81 133.5 74Z" fill="#1d3f7c"/><path d="M133.5 0H149.5V76L133.5 74Z" fill="#000" opacity=".10"/>
+<path d="M265.5 0H394.5V74Q330 81 265.5 74Z" fill="#1d3f7c"/><path d="M265.5 0H281.5V76L265.5 74Z" fill="#000" opacity=".10"/>
+<path d="M397.5 0H526.5V74Q462 81 397.5 74Z" fill="#1d3f7c"/><path d="M397.5 0H413.5V76L397.5 74Z" fill="#000" opacity=".10"/>
+<path d="M529.5 0H660V74Q594.75 81 529.5 74Z" fill="#1d3f7c"/><path d="M529.5 0H545.5V76L529.5 74Z" fill="#000" opacity=".10"/>
+<rect width="660" height="9" fill="#7a4a24"/><rect width="660" height="3" fill="#a8703d"/>
+<path d="M292 200H364M344 180L366 200L344 220" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="330" y="350" text-anchor="middle" font-size="17" font-weight="600" fill="#fff">アイコンを右へドラッグして入れます</text>
+</svg>

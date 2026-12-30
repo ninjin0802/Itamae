@@ -43,8 +43,21 @@ mkdir "${work}/dmg"
 ditto "${app}" "${work}/dmg/Itamae.app"
 ln -s /Applications "${work}/dmg/Applications"
 cp LICENSE "${work}/dmg/LICENSE"
+# ドラッグを案内する窓には出さない
+chflags hidden "${work}/dmg/LICENSE"
+# 窓の背景と配置（scripts/dmg/make.sh で作ったもの）。参照はボリューム名「いたまえ」で引く
+mkdir "${work}/dmg/.background"
+cp scripts/dmg/background.tiff "${work}/dmg/.background/background.tiff"
+cp scripts/dmg/DS_Store "${work}/dmg/.DS_Store"
 hdiutil create -quiet -volname "いたまえ" -srcfolder "${work}/dmg" -fs HFS+ -format UDZO "${work}/${dmg}"
 hdiutil verify -quiet "${work}/${dmg}"
+mkdir "${work}/mnt"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "${work}/mnt" "${work}/${dmg}"
+missing=
+cmp -s scripts/dmg/DS_Store "${work}/mnt/.DS_Store" &&
+  cmp -s scripts/dmg/background.tiff "${work}/mnt/.background/background.tiff" || missing=1
+hdiutil detach -quiet "${work}/mnt"
+[ -z "${missing}" ] || die "dmg に背景か .DS_Store が入っていません"
 
 mv -n "${work}/${dmg}" "${dmg}" || { rm -f "${dmg}"; die "${dmg} を置けませんでした"; }
 # mv -n は、先にファイルができていても成功で終わる
