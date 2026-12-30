@@ -129,6 +129,16 @@ extension ToolbarTests {
     @Test(arguments: [false, true]) func 検索欄に入力中に並べ方を変えても入力先と変換中の文字を保つ(marked: Bool) async throws {
         let m = Main(); defer { m.clean() }
         m.window.setContentSize(NSSize(width: 1400, height: 720))
+        // macOS 26 の CI で1回だけ入力先が外れた。手元では再現しないので、次に外れたら呼び出し元を残す
+        var lost = ""
+        let watch = m.window.observe(\.firstResponder, options: [.old, .new]) { _, change in
+            MainActor.assumeIsolated {
+                if change.oldValue is NSTextView, !(change.newValue is NSTextView) {
+                    lost = Thread.callStackSymbols.joined(separator: "\n")
+                }
+            }
+        }
+        defer { watch.invalidate() }
         for from in positions {
             for to in positions where to != from {
                 try await m.arrange(from)
@@ -145,12 +155,13 @@ extension ToolbarTests {
                     editor.setSelectedRange(NSRange(location: 1, length: 1))
                 }
                 let text = editor.string, selected = editor.selectedRange(), filter = m.model.filter
+                lost = ""
                 try await m.arrange(to)
                 let now = m.search.currentEditor() as? NSTextView
                 let kept = now != nil && m.window.firstResponder === now
                 #expect(kept && now?.string == text && now?.selectedRange() == selected
                         && now?.hasMarkedText() == marked && m.model.filter == filter,
-                        "\(from)→\(to) kept=\(kept) responder=\(type(of: m.window.firstResponder!)) \(String(describing: now?.string)) \(String(describing: now?.selectedRange())) filter=\(m.model.filter)")
+                        "\(from)→\(to) kept=\(kept) responder=\(type(of: m.window.firstResponder!)) \(String(describing: now?.string)) \(String(describing: now?.selectedRange())) filter=\(m.model.filter)\n\(lost)")
             }
         }
     }
