@@ -4,16 +4,12 @@ function Noren(opt) {
   'use strict';
   var root = document.documentElement;
   var END = 2.3; // 秒
-  var KEY = 'itamae-noren-' + opt.id;
   var box, cv, gl, loc, buf, ibuf, tex, raf = 0, timer = 0, playing = false;
   var W, H, VAL, panels = opt.panels, COLS = Math.ceil(200 / opt.panels), ROWS = 48, pos, idx;
   var still = matchMedia('(prefers-reduced-motion: reduce)');
   var dark = matchMedia('(prefers-color-scheme: dark)');
 
   function ss(a, b, x) { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
-
-  function seen() { try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; } }
-  function remember() { try { sessionStorage.setItem(KEY, '1'); } catch (e) { /* 保存できなくても続ける */ } }
 
   function shader(type, src) {
     var s = gl.createShader(type);
@@ -235,9 +231,8 @@ function Noren(opt) {
 
   function play() {
     try {
-      stop(); measure(true); paint();
+      measure(true); paint();
       playing = true; root.classList.add('nr-playing');
-      remember();
       render(0);
       var start = 0;
       timer = setTimeout(settle, 4000); // 描画が止まっても覆いを残さない
@@ -258,17 +253,17 @@ function Noren(opt) {
 
   try {
     init();
-    if (still.matches || seen() || location.hash) settle();
-    else play();
+    if (still.matches || location.hash) settle();
+    else {
+      // 再読み込みで前の位置へ戻ると、その scroll で幕開けが飛ぶ。一番上から始める
+      history.scrollRestoration = 'manual';
+      play();
+    }
     addEventListener('resize', function () { if (!playing && box.isConnected) settle(); });
     dark.addEventListener('change', function () { if (!playing && box.isConnected) settle(); });
     document.addEventListener('DOMContentLoaded', function () {
       // ページの高さが決まり、スクロールバーが出た後の幅に合わせる
       if (!playing && box.isConnected && root.clientWidth !== W) settle();
-      var again = document.getElementById('again');
-      if (!again || !box.isConnected || still.matches) return;
-      again.hidden = false;
-      again.addEventListener('click', function () { scrollTo({ top: 0, behavior: 'instant' }); play(); });
     });
   } catch (e) { fail(e); }
 }

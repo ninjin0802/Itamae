@@ -25,9 +25,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.9 "Hiragino Maru
 h1{font-size:clamp(56px,13vw,132px);line-height:1.15;margin:56px 0 0;color:var(--ai);letter-spacing:.04em}
 .lead{font-size:clamp(20px,3.4vw,30px);margin:8px 0 28px}
 a{color:var(--ai)}
-.dl,#again{font:inherit;border:0;border-radius:99px;padding:14px 34px;background:#1d3f7c;color:#fff}
+.dl{font:inherit;border:0;border-radius:99px;padding:14px 34px;background:#1d3f7c;color:#fff}
 .dl{display:inline-block;text-decoration:none}
-#again{background:none;color:var(--ai);border:2px solid currentColor;padding:8px 22px;cursor:pointer}
 .env{margin:10px 0 0;color:var(--sub);font-size:15px}
 .shot{margin:32px 0 0;color:var(--sub)}
 .nr-playing .shot{animation:come 2.3s cubic-bezier(.2,.7,.2,1) both}
@@ -47,7 +46,7 @@ section.plain{margin-top:88px}
 .steps,.notes{text-align:left;max-width:38em;margin:20px auto;padding-left:1.4em}
 .steps li,.notes li{margin:10px 0}
 footer{margin-top:88px;background:#1d3f7c;color:#fff;padding:40px 20px 56px;font-size:14px}
-footer a,footer #again{color:#fff}
+footer a{color:#fff}
 @media(max-width:700px){.sell{grid-template-columns:1fr;padding:44px 0}.sell:nth-of-type(even) picture{order:0}}
 </style>
 </head>
@@ -55,7 +54,7 @@ footer a,footer #again{color:#fff}
 <div class="nr-static" aria-hidden="true"></div>
 <script src="noren.js"></script>
 <script>
-window.Noren && Noren({ id: 'a', panels: 4, gap: 6, slit: .17, hem: 12, valance: 64,
+window.Noren && Noren({ panels: 4, gap: 6, slit: .17, hem: 12, valance: 64,
   light: { cloth: '#1d3f7c', ink: '#f4f7fd' }, dark: { cloth: '#1d3a72', ink: '#e8eefb' },
   draw: function (g, W, H) {
     var s = Math.min(W / 4 * .72, H * .3);
@@ -108,7 +107,6 @@ window.Noren && Noren({ id: 'a', panels: 4, gap: 6, slit: .17, hem: 12, valance:
 <footer>
 <p>個人が作っている非公式のアプリです。</p>
 <p><a href="https://github.com/ninjin0802/Itamae">GitHub</a>　<a href="https://github.com/ninjin0802/Itamae/blob/main/LICENSE">MIT License</a>　<a href="https://github.com/ninjin0802/Itamae/blob/main/Itamae/Resources/Fonts/IPA_Font_License_Agreement_v1.0.txt">同梱フォント Monapo は IPA フォントライセンス v1.0</a></p>
-<button id="again" type="button" hidden>のれんをもう一度見る</button>
 </footer>
 </body>
 </html>
