@@ -8,9 +8,11 @@ extension MainWindowController {
 
     // 入力欄や検索欄、ボタンにいるときは渡さない
     func handleKey(_ event: NSEvent) -> Bool {
+        let shortcut = Shortcut(event: event)
+        let command = shortcut.flatMap { key in preferences.shortcuts.first { $0.value == key }?.key }
         // `⌃Tab` は、メニューより先にキー操作の移動に取られることがある
-        if event.keyCode == 48, canNavigate, event.modifierFlags.intersection([.command, .option, .control]) == .control {
-            if event.modifierFlags.contains(.shift) { previousTab(nil) } else { nextTab(nil) }
+        if let command, shortcut?.isControlTab == true, canNavigate {
+            run(command)
             return true
         }
         guard canNavigate, let window, let responder = window.firstResponder,
@@ -25,15 +27,17 @@ extension MainWindowController {
             guard responder === posts.text, posts.selectedPost != nil else { return false }
             posts.showReferences()
         default:
-            switch shift ? nil : event.charactersIgnoringModifiers?.lowercased() {
-            case "j": nextPost(nil)
-            case "k": previousPost(nil)
-            case "n": jumpToNewPost(nil)
-            case "r": replyToSelectedPost(nil)
-            default: return false
-            }
+            guard let command, shortcut?.modifiers.isEmpty == true else { return false }
+            run(command)
         }
         return true
+    }
+
+    // メニューで無効の操作は、キーでも動かさない
+    private func run(_ command: Command) {
+        if validateMenuItem(NSMenuItem(title: "", action: command.action, keyEquivalent: "")) {
+            perform(command.action, with: nil)
+        }
     }
 
     @objc func focusBoards(_ sender: Any?) {
@@ -199,7 +203,7 @@ extension MainWindowController {
         default: break
         }
         if item.action == #selector(toggleBoards(_:)) {
-            item.title = split.splitViewItems[0].isCollapsed ? "板一覧を表示" : "板一覧を隠す"
+            item.title = (split.splitViewItems[0].isCollapsed ? "板一覧を表示" : "板一覧を隠す") + preferences.suffix(.toggleBoards)
         }
         if item.action == #selector(selectThreadListPosition(_:)) {
             item.state = preferences.threadListPosition == Self.positions[item.tag].0 ? .on : .off
@@ -224,11 +228,11 @@ extension MainWindowController {
         }
         if item.action == #selector(toggleFavorite(_:)) {
             guard case .board(let board) = model.selection else {
-                item.title = "お気に入りに追加"
+                item.title = "お気に入りに追加" + preferences.suffix(.favorite)
                 return false
             }
             let isFavorite = model.favorites.contains { $0.directory == board.directory }
-            item.title = isFavorite ? "お気に入りから外す" : "お気に入りに追加"
+            item.title = (isFavorite ? "お気に入りから外す" : "お気に入りに追加") + preferences.suffix(.favorite)
         }
         return true
     }

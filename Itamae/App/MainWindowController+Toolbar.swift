@@ -77,20 +77,20 @@ extension MainWindowController {
         case Item.newThread:
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "スレを立てる"
-            item.toolTip = "スレを立てる（⇧⌘N）"
             item.image = NSImage(systemSymbolName: "plus.bubble", accessibilityDescription: "スレを立てる")
             item.isBordered = true
             item.target = self
             item.action = #selector(openNewThread(_:))
+            showHint(item)
             return item
         case Item.searchAll:
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "全板のスレタイ検索"
-            item.toolTip = "全板のスレタイ検索（⇧⌘F）"
             item.image = NSImage(systemSymbolName: "text.magnifyingglass", accessibilityDescription: "全板のスレタイ検索")
             item.isBordered = true
             item.target = self
             item.action = #selector(searchAllThreads(_:))
+            showHint(item)
             return item
         case Item.search:
             return search
@@ -109,15 +109,37 @@ extension MainWindowController {
         case Item.compose:
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.label = "書き込む"
-            item.toolTip = "書き込む（⌘N）"
             item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "書き込む")
             item.isBordered = true
             item.target = self
             item.action = #selector(toggleCompose(_:))
+            showHint(item)
             return item
         default:
             return nil
         }
+    }
+
+    // MARK: - キー
+
+    /// メニューと、画面に書いたキーを今の割り当てにする
+    func applyShortcuts() {
+        if let mainMenu { Command.apply(preferences.shortcuts, to: mainMenu) }
+        window?.toolbar?.items.forEach(showHint)
+        updateToggles()
+        posts.tabBar.add.toolTip = "新しいタブ" + preferences.hint(.newTab)
+        // 案内の文を作り直す
+        threadList.isBoardsHidden = threadList.isBoardsHidden
+    }
+
+    private func showHint(_ item: NSToolbarItem) {
+        let command: Command? = switch item.itemIdentifier {
+        case Item.newThread: .newThread
+        case Item.searchAll: .searchAll
+        case Item.compose: .compose
+        default: nil
+        }
+        if let command { item.toolTip = item.label + preferences.hint(command) }
     }
 
     // 入力のたびと、×で消したときに呼ばれる
@@ -136,7 +158,7 @@ extension MainWindowController {
             button.contentTintColor = isOn ? .controlAccentColor : nil
         }
         followButton.isEnabled = posts.canFollow
-        refreshButton.toolTip = "スレとスレ一覧の自動更新（⇧⌘R）"
-        followButton.toolTip = "自動スクロール（⇧⌘L）"
+        refreshButton.toolTip = "スレとスレ一覧の自動更新" + preferences.hint(.autoRefresh)
+        followButton.toolTip = "自動スクロール" + preferences.hint(.autoScroll)
     }
 }

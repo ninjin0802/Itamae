@@ -1,7 +1,7 @@
 import AppKit
 
 extension AppDelegate {
-    // xib を使わないので、Mac 標準のキー（⌘Q ⌘W ⌘C ⌘A など）もここで用意する
+    // xib を使わないので、Mac 標準のキー（⌘Q ⌘W ⌘C ⌘A など）もここで用意する。キーを変えられる操作は Command にある
     func makeMainMenu() -> NSMenu {
         let main = NSMenu()
         func add(_ title: String, _ items: [NSMenuItem]) {
@@ -15,6 +15,7 @@ extension AppDelegate {
             item.keyEquivalentModifierMask = modifiers
             return item
         }
+        func command(_ command: Command, _ title: String) -> NSMenuItem { command.menuItem(title) }
         func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt16(key))!) }
         let positions = NSMenuItem(title: "スレ一覧の位置", action: nil, keyEquivalent: "")
         positions.submenu = NSMenu(title: positions.title)
@@ -34,12 +35,12 @@ extension AppDelegate {
             item("いたまえを終了", #selector(NSApplication.terminate(_:)), "q"),
         ])
         add("ファイル", [
-            item("書き込む", #selector(MainWindowController.openCompose(_:)), "n"),
-            item("新しいスレを立てる…", #selector(MainWindowController.openNewThread(_:)), "N"),
+            command(.compose, "書き込む"),
+            command(.newThread, "新しいスレを立てる…"),
             item("送信", #selector(MainWindowController.submitPost(_:)), "\r"),
-            item("新しいタブ", #selector(MainWindowController.newTab(_:)), "t"),
+            command(.newTab, "新しいタブ"),
             .separator(),
-            item("お気に入りに追加", #selector(MainWindowController.toggleFavorite(_:)), "d"),
+            command(.favorite, "お気に入りに追加"),
             .separator(),
             item("閉じる", #selector(NSWindow.performClose(_:)), "w"),
         ])
@@ -52,42 +53,40 @@ extension AppDelegate {
             item("ペースト", #selector(NSText.paste(_:)), "v"),
             item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
-            item("スレ名で絞り込む", #selector(MainWindowController.searchThreads(_:)), "f", [.command, .option]),
-            item("板を検索", #selector(MainWindowController.searchBoards(_:)), "b", [.command, .option]),
+            command(.filterThreads, "スレ名で絞り込む"),
+            command(.searchBoards, "板を検索"),
             .separator(),
-            item("スレ内を検索…", #selector(MainWindowController.findInThread(_:)), "f"),
-            item("次を検索", #selector(MainWindowController.findNext(_:)), "g"),
-            item("前を検索", #selector(MainWindowController.findPrevious(_:)), "G"),
-            item("全板のスレタイ検索…", #selector(MainWindowController.searchAllThreads(_:)), "F"),
+            command(.find, "スレ内を検索…"),
+            command(.findNext, "次を検索"),
+            command(.findPrevious, "前を検索"),
+            command(.searchAll, "全板のスレタイ検索…"),
         ])
         add("表示", [
-            item("板一覧を隠す", #selector(MainWindowController.toggleBoards(_:)), "s", [.command, .control]),
+            command(.toggleBoards, "板一覧を隠す"),
             positions,
             .separator(),
-            item("ツリーで表示", #selector(MainWindowController.toggleTree(_:)), "T"),
+            command(.tree, "ツリーで表示"),
             .separator(),
-            item("自動更新", #selector(MainWindowController.toggleAutoRefresh(_:)), "R"),
-            item("自動スクロール", #selector(MainWindowController.toggleAutoScroll(_:)), "L"),
+            command(.autoRefresh, "自動更新"),
+            command(.autoScroll, "自動スクロール"),
             .separator(),
-            item("更新", #selector(MainWindowController.refresh(_:)), "r"),
+            command(.refresh, "更新"),
         ])
-        // 単独のキーは入力欄より先にメニューが取るので、キーは題名で見せて MainWindowController が受ける
         add("移動", [
-            item("板一覧へ", #selector(MainWindowController.focusBoards(_:)), "1"),
-            item("スレ一覧へ", #selector(MainWindowController.focusThreads(_:)), "2"),
-            item("レスへ", #selector(MainWindowController.focusPosts(_:)), "3"),
+            command(.focusBoards, "板一覧へ"),
+            command(.focusThreads, "スレ一覧へ"),
+            command(.focusPosts, "レスへ"),
             .separator(),
-            item("前のスレ", #selector(MainWindowController.previousThread(_:)), "["),
-            item("次のスレ", #selector(MainWindowController.nextThread(_:)), "]"),
+            command(.previousThread, "前のスレ"),
+            command(.nextThread, "次のスレ"),
             .separator(),
-            item("次のタブ", #selector(MainWindowController.nextTab(_:)), "\t", .control),
-            // ⇧Tab の文字は、Tab ではなく BackTab になる
-            item("前のタブ", #selector(MainWindowController.previousTab(_:)), "\u{19}", [.control, .shift]),
+            command(.nextTab, "次のタブ"),
+            command(.previousTab, "前のタブ"),
             .separator(),
-            item("次のレス（J）", #selector(MainWindowController.nextPost(_:)), ""),
-            item("前のレス（K）", #selector(MainWindowController.previousPost(_:)), ""),
-            item("最初の新着レス（N）", #selector(MainWindowController.jumpToNewPost(_:)), ""),
-            item("選んだレスに返信（R）", #selector(MainWindowController.replyToSelectedPost(_:)), ""),
+            command(.nextPost, "次のレス"),
+            command(.previousPost, "前のレス"),
+            command(.newPost, "最初の新着レス"),
+            command(.reply, "選んだレスに返信"),
             item("1画面進む（Space）", #selector(MainWindowController.pageForward(_:)), ""),
             item("1画面戻る（⇧Space）", #selector(MainWindowController.pageBackward(_:)), ""),
             .separator(),

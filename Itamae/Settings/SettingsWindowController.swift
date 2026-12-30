@@ -76,12 +76,14 @@ final class SettingsWindowController: NSWindowController {
     let status = NSTextField(wrappingLabelWithString: "")
     var confirm: (NSAlert) async -> Bool = { _ in false }
     let ng: NGSettings
+    let keys: KeySettings
 
     init(model: AppModel, preferences: Preferences, cookies: HTTPCookieStorage) {
         self.model = model
         self.preferences = preferences
         self.cookies = cookies
         ng = NGSettings(model: model, preferences: preferences)
+        keys = KeySettings(preferences: preferences)
         super.init(window: nil)
         makeControls()
 
@@ -115,6 +117,10 @@ final class SettingsWindowController: NSWindowController {
         addTab("NG", "nosign", [
             ("隠し方", ng.hiding), ("一覧", ng.scroll), ("登録", ng.addRow), ("", ng.remove),
         ], height: 300)
+        let keyTab = NSTabViewItem(viewController: keys)
+        keyTab.label = "キー"
+        keyTab.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "キー")
+        tabs.addTabViewItem(keyTab)
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
@@ -141,6 +147,7 @@ final class SettingsWindowController: NSWindowController {
     override func showWindow(_ sender: Any?) {
         refreshLogSize()
         status.stringValue = ""
+        keys.notice.stringValue = ""
         super.showWindow(sender)
     }
 

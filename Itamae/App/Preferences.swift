@@ -11,7 +11,7 @@ import Observation
     private enum Key: String, CaseIterable {
         case appearance, fontName, fontSize, lineSpacing, accent, compactRows, threadSort, threadAscending, showsTree
         case autoRefresh, refreshInterval, mediaDisplay, hidesNG, notifiesReplies
-        case threadListPosition
+        case threadListPosition, shortcuts
     }
 
     static let fontSizes: ClosedRange<Double> = 10...30
@@ -49,6 +49,11 @@ import Observation
     /// NG のレスを1行に畳まず、完全に隠す
     var hidesNG: Bool { didSet { save(hidesNG, .hidesNG) } }
 
+    /// 初期から変えたキー。操作の名前をキーにする。空文字は「なし」
+    var shortcutOverrides: [String: String] {
+        didSet { save(shortcutOverrides.isEmpty ? nil : shortcutOverrides, .shortcuts) }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults) {
@@ -69,6 +74,7 @@ import Observation
         mediaDisplay = string(.mediaDisplay).flatMap(MediaDisplay.init) ?? .known
         hidesNG = defaults.bool(forKey: Key.hidesNG.rawValue)
         notifiesReplies = defaults.object(forKey: Key.notifiesReplies.rawValue) as? Bool ?? true
+        shortcutOverrides = (defaults.dictionary(forKey: Key.shortcuts.rawValue) ?? [:]).compactMapValues { $0 as? String }
     }
 
     func reset() {
@@ -89,6 +95,7 @@ import Observation
         mediaDisplay = initial.mediaDisplay
         hidesNG = initial.hidesNG
         notifiesReplies = initial.notifiesReplies
+        shortcutOverrides = initial.shortcutOverrides
     }
 
     private static func clamped(_ size: Double) -> Double {

@@ -54,6 +54,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     let threadList: ThreadListViewController
     let posts: PostsViewController
     var newThread: NewThreadSheet?
+    /// キーを書き込むメニュー。テストは自分のものに差し替える
+    var mainMenu = NSApp.mainMenu
     var presentSearch: (NSWindow, NSWindow) -> Void = { $0.beginSheet($1) }
     let titleSearch: TitleSearchSheet
     var presentSheet: (NSWindow, NewThreadSheet) -> Void = { $0.beginSheet($1) }
@@ -202,6 +204,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         // ツールバーで上の安全域が決まってから置く。先に置くと、上下の境目がその分ずれる
         window.layoutIfNeeded()
         content.arrange(preferences.threadListPosition)
+
+        applyShortcuts()
+        Task { [weak self, preferences] in
+            for await _ in Observations({ preferences.shortcutOverrides }) {
+                guard let self else { return }
+                applyShortcuts()
+            }
+        }
 
         progress.label = "読み込み中"
         let spinner = NSProgressIndicator()
