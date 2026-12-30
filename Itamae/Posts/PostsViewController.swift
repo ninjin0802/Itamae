@@ -1,6 +1,7 @@
 import AppKit
 import ItamaeCore
 import Observation
+import WebKit
 
 private let cardPadding = NSSize(width: 16, height: 12)
 
@@ -33,6 +34,37 @@ final class PostTextView: NSTextView {
             || (event.keyCode == 49 && event.modifierFlags.contains(.shift)) { userScrolledUp() }
         super.keyDown(with: event)
         if visibleRect.minY < before - 1 { userScrolledUp() }
+    }
+
+    // NSTextView は上に重なる物（子のボタン、書き込み欄、ポップアップ）の上でも縦棒にする
+    override func mouseMoved(with event: NSEvent) {
+        guard !setOverlayCursor(event) else { return }
+        super.mouseMoved(with: event)
+        // 上の物から本文へ戻ったときに、矢印が残らないようにする
+        if let update = NSEvent.enterExitEvent(
+            with: .cursorUpdate, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, eventNumber: 0,
+            trackingNumber: 0, userData: nil) { super.cursorUpdate(with: update) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if !setOverlayCursor(event) { super.cursorUpdate(with: event) }
+    }
+
+    /// ポインタが本文でない物の上なら、その物のカーソルにして true
+    private func setOverlayCursor(_ event: NSEvent) -> Bool {
+        guard let hit = window?.contentView?.superview?.hitTest(event.locationInWindow), hit !== self else { return false }
+        let views = sequence(first: hit, next: \.superview)
+        // 埋め込みのプレーヤーは、自分でカーソルを変える
+        if views.contains(where: { $0 is WKWebView }) { return true }
+        if views.contains(where: { $0 is MediaView }) {
+            NSCursor.pointingHand.set()
+        } else if (hit as? NSText)?.isSelectable == true || (hit as? NSTextField)?.isEditable == true {
+            NSCursor.iBeam.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+        return true
     }
 
     // ドラッグでの選択は、離すまでこの中で動く
