@@ -49,6 +49,31 @@ import Testing
     }
 
     @Test(arguments: [NSEvent.EventType.mouseMoved, .cursorUpdate])
+    func 列の境目と列の外では矢印にしない(type: NSEvent.EventType) async throws {
+        let s = try await shown(); defer { s.clean() }
+        let split = NSSplitViewController()
+        let side = NSViewController()
+        side.view = NSView()
+        split.addSplitViewItem(NSSplitViewItem(viewController: side))
+        split.addSplitViewItem(NSSplitViewItem(viewController: s.controller))
+        side.view.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        s.window.contentViewController = split
+        s.window.setContentSize(NSSize(width: 800, height: 500))
+        s.window.layoutIfNeeded()
+        let text = s.controller.text
+        s.window.makeFirstResponder(text)
+        // 境目をつかめる幅は本文の上にかぶり、そこでは祖先の NSSplitView に当たる
+        let edge = NSPoint(x: 1, y: text.visibleRect.midY)
+        #expect(s.window.contentView?.superview?.hitTest(text.convert(edge, to: nil)) === split.splitView)
+        for (view, point) in [(text as NSView, edge), (side.view, middle(side.view))] {
+            let after = try cursor(s, type, view, point)
+            // cursorUpdate は NSTextView の今までの動きに任せるので、矢印でないことだけを見る
+            #expect(after !== NSCursor.arrow)
+            if type == .mouseMoved { #expect(after === NSCursor.crosshair) }
+        }
+    }
+
+    @Test(arguments: [NSEvent.EventType.mouseMoved, .cursorUpdate])
     func 本文に重なる物の上で縦棒にしない(type: NSEvent.EventType) async throws {
         let s = try await shown(); defer { s.clean() }
         let text = s.controller.text
@@ -62,6 +87,11 @@ import Testing
         let popover = try #require(s.controller.popover)
         #expect(try cursor(s, type, popover, middle(popover)) === NSCursor.arrow)
         s.controller.closePopover()
+
+        s.controller.media.openImage(try #require(URL(string: "https://example.com/a.jpg")))
+        let viewer = try #require(s.controller.viewer)
+        #expect(try cursor(s, type, viewer, middle(viewer)) === NSCursor.arrow)
+        s.controller.closeViewer()
 
         s.controller.openCompose()
         s.window.layoutIfNeeded()
