@@ -15,7 +15,11 @@ import UserNotifications
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
         // テストの土台として起動したときは、利用者の保存データに触れない
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            // テストは窓を続けて出し入れする。開閉の動き（別スレッドの NSAnimation）が重なると QuartzCore の中で止まる
+            UserDefaults.standard.register(defaults: ["NSAutomaticWindowAnimationsEnabled": false])
+            return
+        }
         MediaContext.cookies = .shared
         // 前の起動で消し切れなかった分
         MediaContext.dropVideoCookies()
