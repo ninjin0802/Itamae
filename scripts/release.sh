@@ -28,7 +28,8 @@ dmg="Itamae-${version}.dmg"
 
 # 作りかけはすべて一時フォルダーに置き、完成した dmg だけを最後に移す
 work=$(mktemp -d)
-trap 'rm -rf "${work}"' EXIT
+# 途中で止まっても、確かめるために付けた dmg を残さない
+trap 'hdiutil detach -quiet -force "${work}/mnt" 2>/dev/null || true; rm -rf "${work}"' EXIT
 
 xcodebuild build -quiet -project Itamae.xcodeproj -scheme Itamae -configuration Release \
   -destination 'platform=macOS' -derivedDataPath "${work}/build" \
@@ -56,7 +57,8 @@ hdiutil attach -quiet -nobrowse -readonly -mountpoint "${work}/mnt" "${work}/${d
 missing=
 cmp -s scripts/dmg/DS_Store "${work}/mnt/.DS_Store" &&
   cmp -s scripts/dmg/background.tiff "${work}/mnt/.background/background.tiff" || missing=1
-hdiutil detach -quiet "${work}/mnt"
+# 読み取り専用なので、Spotlight などが使っていても外してよい
+hdiutil detach -quiet -force "${work}/mnt"
 [ -z "${missing}" ] || die "dmg に背景か .DS_Store が入っていません"
 
 mv -n "${work}/${dmg}" "${dmg}" || { rm -f "${dmg}"; die "${dmg} を置けませんでした"; }
