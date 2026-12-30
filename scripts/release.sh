@@ -28,7 +28,8 @@ dmg="Itamae-${version}.dmg"
 
 # 作りかけはすべて一時フォルダーに置き、完成した dmg だけを最後に移す
 work=$(mktemp -d)
-trap 'rm -rf "${work}"' EXIT
+# 途中で止まっても、確かめるために付けた dmg を残さない
+trap 'hdiutil detach -quiet -force "${work}/mnt" 2>/dev/null || true; rm -rf "${work}"' EXIT
 
 xcodebuild build -quiet -project Itamae.xcodeproj -scheme Itamae -configuration Release \
   -destination 'platform=macOS' -derivedDataPath "${work}/build" \
@@ -43,8 +44,22 @@ mkdir "${work}/dmg"
 ditto "${app}" "${work}/dmg/Itamae.app"
 ln -s /Applications "${work}/dmg/Applications"
 cp LICENSE "${work}/dmg/LICENSE"
+# ドラッグを案内する窓には出さない
+chflags hidden "${work}/dmg/LICENSE"
+# 窓の背景と配置（scripts/dmg/make.sh で作ったもの）。参照はボリューム名「いたまえ」で引く
+mkdir "${work}/dmg/.background"
+cp scripts/dmg/background.tiff "${work}/dmg/.background/background.tiff"
+cp scripts/dmg/DS_Store "${work}/dmg/.DS_Store"
 hdiutil create -quiet -volname "いたまえ" -srcfolder "${work}/dmg" -fs HFS+ -format UDZO "${work}/${dmg}"
 hdiutil verify -quiet "${work}/${dmg}"
+mkdir "${work}/mnt"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "${work}/mnt" "${work}/${dmg}"
+missing=
+cmp -s scripts/dmg/DS_Store "${work}/mnt/.DS_Store" &&
+  cmp -s scripts/dmg/background.tiff "${work}/mnt/.background/background.tiff" || missing=1
+# 読み取り専用なので、Spotlight などが使っていても外してよい
+hdiutil detach -quiet -force "${work}/mnt"
+[ -z "${missing}" ] || die "dmg に背景か .DS_Store が入っていません"
 
 mv -n "${work}/${dmg}" "${dmg}" || { rm -f "${dmg}"; die "${dmg} を置けませんでした"; }
 # mv -n は、先にファイルができていても成功で終わる

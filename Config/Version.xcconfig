@@ -1,5 +1,5 @@
 // バージョン番号の唯一の置き場所（仕様書10章）
 MARKETING_VERSION = 0.1.0
-CURRENT_PROJECT_VERSION = 4
+CURRENT_PROJECT_VERSION = 5
 // 試験版だけ beta.1 のように書く。正式版は空
 ITAMAE_PRERELEASE =
