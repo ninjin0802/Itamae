@@ -16,7 +16,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sh scripts/site.sh
+      # 取れないか 1 つでなければ止める（壊れたボタンを公開しない）
+      - name: 最新版の dmg へのボタンを付けて公開物を作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          urls=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.assets[] | select(.name | endswith(".dmg")) | .browser_download_url')
+          [ "$(grep -c . <<<"${urls}")" = 1 ] || { echo "中止: 最新版の dmg が 1 つではありません: ${urls:-なし}" >&2; exit 1; }
+          DMG_URL="${urls}" sh scripts/site.sh
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
