@@ -245,10 +245,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     // MARK: - 画面に収める
 
+    // 全画面に入る途中と出る途中は styleMask だけでは分からない
+    private var isFullScreen = false
+
+    func windowWillEnterFullScreen(_ notification: Notification) { isFullScreen = true }
+    func windowDidExitFullScreen(_ notification: Notification) { isFullScreen = false }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { isFullScreen = false }
+
     // 並べ方を変えたり板一覧を出したりすると、分割の最小の大きさまで窓が広がる。
     // レイアウトの途中で呼ばれるので、大きさは変えず位置だけを動かす
     func windowDidResize(_ notification: Notification) {
-        guard let window, !window.inLiveResize, let visible = window.screen?.visibleFrame else { return }
+        guard let window, !window.inLiveResize, !isFullScreen, !window.styleMask.contains(.fullScreen),
+              let visible = window.screen?.visibleFrame else { return }
         let frame = window.frame
         let origin = NSPoint(x: max(visible.minX, min(frame.minX, visible.maxX - frame.width)),
                              y: max(visible.minY, min(frame.minY, visible.maxY - frame.height)))

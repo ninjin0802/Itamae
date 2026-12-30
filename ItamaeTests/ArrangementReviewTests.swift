@@ -56,6 +56,21 @@ extension ToolbarTests {
         #expect(m.window.contentMinSize.width == 0, "\(m.window.contentMinSize)")
     }
 
+    // 利用者が Mac を使っているので実際には全画面にせず、前後の知らせだけを送る
+    @Test func 全画面の間と出入りの途中は窓を動かさない() throws {
+        let m = Main(); defer { m.clean() }
+        let visible = try #require(NSScreen.main).visibleFrame
+        let note = Notification(name: NSWindow.didResizeNotification, object: m.window)
+        m.window.setFrameOrigin(NSPoint(x: visible.maxX - 100, y: visible.minY))
+        let outside = m.window.frame
+        m.controller.windowWillEnterFullScreen(note)
+        m.controller.windowDidResize(note)
+        #expect(m.window.frame == outside)
+        m.controller.windowDidExitFullScreen(note)
+        m.controller.windowDidResize(note)
+        #expect(m.window.frame.maxX <= visible.maxX)
+    }
+
     @Test(arguments: [false, true]) func 検索欄に入力中に並べ方を変えても入力先と変換中の文字を保つ(marked: Bool) async throws {
         let m = Main(); defer { m.clean() }
         m.window.setContentSize(NSSize(width: 1400, height: 720))
