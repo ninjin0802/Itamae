@@ -335,6 +335,42 @@ private actor Server: HTTPTransport {
         #expect(terminated == 0 && revealed == [.post(a, host: listHost)])
     }
 
+    @Test func 送信中の入れ替えは返事の後まで待たせる() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var installed = 0
+        #expect(!delegate.postponeRelaunch(f.model) { installed += 1 })
+        f.write("本文")
+        await f.server.hold(postURL)
+        let post = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        #expect(delegate.postponeRelaunch(f.model) { installed += 1 })
+        #expect(installed == 0)
+        await f.server.release(postURL)
+        await post.value
+        await delegate.waiting?.value
+        #expect(installed == 1)
+    }
+
+    @Test func 待たせた後に書き込めていなければ入れ替えず内容を出す() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var installed = 0, revealed: [AppModel.Unsent] = []
+        delegate.reveal = { revealed.append($0) }
+        f.write("本文")
+        await f.server.set(postURL, failure)
+        await f.server.hold(postURL)
+        let post = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        #expect(delegate.postponeRelaunch(f.model) { installed += 1 })
+        await f.server.release(postURL)
+        await post.value
+        await delegate.waiting?.value
+        #expect(installed == 0 && revealed == [.post(a, host: listHost)])
+    }
+
     @Test func 書き込めなかったスレを書き込み欄を開いて出す() async throws {
         let f = Fixture(); defer { f.clean() }
         await f.open()

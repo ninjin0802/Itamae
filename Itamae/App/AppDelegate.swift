@@ -3,14 +3,15 @@ import ItamaeCore
 import Observation
 import UserNotifications
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var model: AppModel?
     private var mainWindow: MainWindowController?
     private var replyWatch: ReplyWatch?
     private var preferences: Preferences?
     private var settingsWindow: SettingsWindowController?
     private lazy var creditsWindow = CreditsWindowController()
-    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    private var appUpdater: AppUpdater?
+    var updater: (any Updating)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -34,6 +35,14 @@ import UserNotifications
         mainWindow?.showWindow(nil)
         mainWindow?.start()
         watchReplies(model, preferences)
+        startUpdater(model)
+    }
+
+    private func startUpdater(_ model: AppModel) {
+        guard AppUpdater.isConfigured(publicKey: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) else { return }
+        let appUpdater = AppUpdater { [weak self] install in self?.postponeRelaunch(model, install) ?? false }
+        self.appUpdater = appUpdater
+        updater = appUpdater.updater
     }
 
     private func watchReplies(_ model: AppModel, _ preferences: Preferences) {
@@ -85,13 +94,25 @@ import UserNotifications
     func terminationReply(_ model: AppModel) -> NSApplication.TerminateReply {
         waiting?.cancel()
         guard model.isSending, askWhileSending() else { return .terminateNow }
+        afterSending(model) { [weak self] in self?.terminate() }
+        return .terminateCancel
+    }
+
+    /// 更新の入れ替えは、書き込みの返事が来るまで待たせる
+    func postponeRelaunch(_ model: AppModel, _ install: @escaping () -> Void) -> Bool {
+        guard model.isSending else { return false }
+        afterSending(model, install)
+        return true
+    }
+
+    private func afterSending(_ model: AppModel, _ then: @escaping () -> Void) {
+        waiting?.cancel()
         waiting = Task { [weak self] in
             for await isSending in Observations({ model.isSending }) where !isSending { break }
             guard !Task.isCancelled else { return }
             // 書き込めていなければ閉じず、何が起きたかを見せる
-            if let unsent = model.unsent { self?.reveal(unsent) } else { self?.terminate() }
+            if let unsent = model.unsent { self?.reveal(unsent) } else { then() }
         }
-        return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -106,7 +127,7 @@ import UserNotifications
 
     @objc func openSettings(_ sender: Any?) {
         guard let model, let preferences else { return }
-        let window = settingsWindow ?? SettingsWindowController(model: model, preferences: preferences, cookies: .shared)
+        let window = settingsWindow ?? SettingsWindowController(model: model, preferences: preferences, cookies: .shared, updater: updater)
         settingsWindow = window
         window.showWindow(nil)
     }
@@ -115,8 +136,12 @@ import UserNotifications
         creditsWindow.showWindow(nil)
     }
 
-    @objc func openReleases(_ sender: Any?) {
-        openURL(CreditsWindowController.repository.appending(path: "releases"))
+    @objc func checkForUpdates(_ sender: Any?) {
+        updater?.checkForUpdates()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(checkForUpdates(_:)) || updater?.canCheckForUpdates == true
     }
 
     // テストで起動した本体は model がないので、ここから先へ進まない
@@ -152,6 +177,8 @@ import UserNotifications
             notify: { _ = alert($0, $1).runModal() },
             stop: { [weak self] in
                 model.discard()
+                // 消した後に、確認した日時を書き戻させない
+                self?.updater?.automaticallyChecksForUpdates = false
                 self?.replyWatch?.stop()
                 self?.replyWatch = nil
                 self?.mainWindow?.posts.media.reset()

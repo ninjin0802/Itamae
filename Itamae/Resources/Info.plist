@@ -29,5 +29,27 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<!-- アプリの中からの更新（Sparkle。仕様書11章） -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/ninjin0802/Itamae/releases/latest/download/appcast.xml</string>
+	<!-- 公開鍵を入れるまでの目印。このままだと updater は動かず、scripts/release.sh は止まる -->
+	<key>SUPublicEDKey</key>
+	<string>SPARKLE_PUBLIC_KEY_NOT_SET</string>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 </dict>
 </plist>

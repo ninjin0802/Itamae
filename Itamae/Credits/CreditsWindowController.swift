@@ -6,6 +6,7 @@ final class CreditsWindowController: NSWindowController {
     let source = NSButton(title: "ソースコード", target: nil, action: nil)
     let issues = NSButton(title: "不具合の報告", target: nil, action: nil)
     let fontLicense = NSButton(title: "フォントのライセンス", target: nil, action: nil)
+    let sparkleLicense = NSButton(title: "Sparkle のライセンス", target: nil, action: nil)
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     init() {
@@ -31,7 +32,8 @@ final class CreditsWindowController: NSWindowController {
         issues.action = #selector(openIssues)
         fontLicense.target = self
         fontLicense.action = #selector(openFontLicense)
-        // 使っているライブラリはないので、その一覧は出さない
+        sparkleLicense.target = self
+        sparkleLicense.action = #selector(openSparkleLicense)
         let stack = NSStackView(views: [
             icon, label("いたまえ", size: 20, weight: .bold), label(AppInfo.displayVersion),
             label("Copyright (c) 2026 ninjin", color: .secondaryLabelColor),
@@ -39,6 +41,8 @@ final class CreditsWindowController: NSWindowController {
             NSStackView(views: [source, issues]),
             label("フォント: Monapo（IPA フォントライセンス v1.0）", size: 11, color: .secondaryLabelColor),
             fontLicense,
+            label("ライブラリ: Sparkle（MIT License ほか）", size: 11, color: .secondaryLabelColor),
+            sparkleLicense,
         ])
         stack.orientation = .vertical
         stack.spacing = 8
@@ -59,6 +63,10 @@ final class CreditsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError("xib は使わない") }
 
     @objc private func openFontLicense() { openURL(AsciiArtFont.license) }
+
+    @objc private func openSparkleLicense() {
+        openURL(Bundle.main.url(forResource: "Sparkle-LICENSE", withExtension: "txt")!)
+    }
 
     @objc private func openSource() { openURL(Self.repository) }
 

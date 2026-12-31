@@ -6,6 +6,7 @@
 	objectVersion = 77;
 	objects = {
 		17A000000000000000000017 /* ItamaeCore */ = {isa = PBXBuildFile; productRef = 17A000000000000000000016; };
+		17A000000000000000000023 /* Sparkle */ = {isa = PBXBuildFile; productRef = 17A000000000000000000022; };
 		17A000000000000000000004 /* Itamae.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Itamae.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		17A000000000000000000005 /* ItamaeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ItamaeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		17A000000000000000000008 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
@@ -27,7 +28,7 @@
 			dependencies = ();
 			fileSystemSynchronizedGroups = (17A000000000000000000006);
 			name = Itamae;
-			packageProductDependencies = (17A000000000000000000016);
+			packageProductDependencies = (17A000000000000000000016, 17A000000000000000000022);
 			productName = Itamae;
 			productReference = 17A000000000000000000004;
 			productType = "com.apple.product-type.application";
@@ -58,7 +59,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (ja, Base);
 			mainGroup = 17A000000000000000000002;
-			packageReferences = (17A000000000000000000015);
+			packageReferences = (17A000000000000000000015, 17A000000000000000000021);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 17A000000000000000000003;
 			projectDirPath = "";
@@ -66,7 +67,7 @@
 			targets = (17A00000000000000000000B, 17A00000000000000000000C);
 		};
 		17A00000000000000000000D = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		17A00000000000000000000E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (17A000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
+		17A00000000000000000000E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (17A000000000000000000017, 17A000000000000000000023); runOnlyForDeploymentPostprocessing = 0; };
 		17A00000000000000000000F = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		17A000000000000000000010 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		17A000000000000000000011 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -184,6 +185,8 @@
 		};
 		17A000000000000000000015 /* ItamaeCore */ = {isa = XCLocalSwiftPackageReference; relativePath = ItamaeCore; };
 		17A000000000000000000016 /* ItamaeCore */ = {isa = XCSwiftPackageProductDependency; productName = ItamaeCore; };
+		17A000000000000000000021 /* Sparkle */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/sparkle-project/Sparkle"; requirement = {kind = exactVersion; version = 2.11.2; }; };
+		17A000000000000000000022 /* Sparkle */ = {isa = XCSwiftPackageProductDependency; package = 17A000000000000000000021; productName = Sparkle; };
 	};
 	rootObject = 17A000000000000000000001 /* Project object */;
 }
