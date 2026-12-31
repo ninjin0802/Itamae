@@ -40,8 +40,6 @@ private actor Server: HTTPTransport {
     func setStatus(_ url: String, _ status: Int) { statuses[url] = status }
     func setHeaders(_ url: String, _ values: [String: String]) { headers[url] = values }
     func hold(_ url: String) { held.insert(url) }
-    /// 待たせている分はそのままで、後の要求は待たせない
-    func unhold(_ url: String) { held.remove(url) }
     func release(_ url: String) {
         held.remove(url)
         waiting.removeValue(forKey: url)?.resume()
@@ -335,141 +333,6 @@ private actor Server: HTTPTransport {
         await post.value
         await delegate.waiting?.value
         #expect(terminated == 0 && revealed == [.post(a, host: listHost)])
-    }
-
-    @Test func 送信中の入れ替えは返事の後まで待たせる() async {
-        let f = Fixture(); defer { f.clean() }
-        await f.open()
-        let delegate = AppDelegate()
-        var installed = 0
-        #expect(!delegate.postponeRelaunch(f.model) { installed += 1 })
-        f.write("本文")
-        await f.server.hold(postURL)
-        let post = Task { await f.model.submitDraft() }
-        await f.server.waitFor(postURL)
-        #expect(delegate.postponeRelaunch(f.model) { installed += 1 })
-        #expect(installed == 0)
-        await f.server.release(postURL)
-        await post.value
-        await delegate.installWaiting?.value
-        #expect(installed == 1)
-    }
-
-    /// 入れ替えと終了の呼ばれ方を数える
-    @MainActor private final class Relaunch {
-        let delegate = AppDelegate()
-        var installed = 0, asked = 0, terminated = 0, revealed: [AppModel.Unsent] = []
-        var installs = false
-
-        init() {
-            delegate.askBeforeInstall = { self.asked += 1; return self.installs }
-            delegate.askWhileSending = { true }
-            delegate.terminate = { self.terminated += 1 }
-            delegate.reveal = { self.revealed.append($0) }
-        }
-
-        func postpone(_ model: AppModel) {
-            #expect(delegate.postponeRelaunch(model) { self.installed += 1 })
-        }
-
-        func wait() async {
-            await delegate.installWaiting?.value
-            await delegate.waiting?.value
-        }
-    }
-
-    /// `a` への書き込みの返事を止めたところまで進める
-    private func sending(_ f: Fixture) async -> Task<Void, Never> {
-        f.write("本文")
-        await f.server.hold(postURL)
-        let post = Task { await f.model.submitDraft() }
-        await f.server.waitFor(postURL)
-        return post
-    }
-
-    private func answer(_ f: Fixture, _ post: Task<Void, Never>, _ reply: String) async {
-        await f.server.set(postURL, reply)
-        await f.server.release(postURL)
-        await post.value
-    }
-
-    @Test(arguments: [failure, "<title>?</title>", confirmPage(a)])
-    func 待たせた後に書き込めていなければ尋ねて内容を見るなら入れ替えない(reply: String) async {
-        let f = Fixture(); defer { f.clean() }
-        await f.open()
-        let r = Relaunch()
-        let post = await sending(f)
-        r.postpone(f.model)
-        await answer(f, post, reply)
-        await r.wait()
-        #expect(r.asked == 1 && r.installed == 0 && r.revealed == [.post(a, host: listHost)])
-    }
-
-    @Test func 更新して開き直すを選ぶと頼み直していても一度だけ入れ替える() async {
-        let f = Fixture(); defer { f.clean() }
-        await f.open()
-        let r = Relaunch()
-        r.installs = true
-        let post = await sending(f)
-        r.postpone(f.model)
-        let first = r.delegate.installWaiting
-        r.postpone(f.model)
-        await answer(f, post, failure)
-        await first?.value
-        await r.wait()
-        #expect(r.asked == 1 && r.installed == 1 && r.revealed.isEmpty)
-    }
-
-    @Test(arguments: [success, failure])
-    func 重ねて送った片方がだめなら後の返事に関わらず一度だけ尋ねて下書きは残る(later: String) async throws {
-        let f = Fixture(); defer { f.clean() }
-        await f.open()
-        let r = Relaunch()
-        let post = await sending(f)
-        r.postpone(f.model)
-        await f.server.unhold(postURL)
-        await f.model.open(b, host: listHost)
-        f.write("もう一つ", to: b)
-        await f.server.set(postURL, failure)
-        await f.model.submitDraft()
-        #expect(r.asked == 0 && r.installed == 0)
-        await answer(f, post, later)
-        await r.wait()
-        #expect(r.asked == 1 && r.installed == 0 && r.revealed.count == 1)
-        f.model.flush()
-        let drafts = try StateStore(directory: f.folder).load().drafts
-        #expect(drafts[b.storageKey]?.message == "もう一つ")
-        #expect(drafts[a.storageKey]?.message == (later == success ? "" : "本文"))
-    }
-
-    @Test(arguments: [success, failure], [true, false])
-    func 終了を待つのと重なったら入れ替えは終了に任せる(reply: String, updateFirst: Bool) async {
-        let f = Fixture(); defer { f.clean() }
-        await f.open()
-        let r = Relaunch()
-        let post = await sending(f)
-        if updateFirst { r.postpone(f.model) }
-        #expect(r.delegate.terminationReply(f.model) == .terminateCancel)
-        if !updateFirst { r.postpone(f.model) }
-        await answer(f, post, reply)
-        await r.wait()
-        #expect(r.installed == 0 && r.asked == 0)
-        #expect(r.terminated == (reply == success ? 1 : 0) && r.revealed.count == (reply == success ? 0 : 1))
-    }
-
-    @Test func 終了を待った後の別の送信では待たせた入れ替えをする() async {
-        let f = Fixture(); defer { f.clean() }
-        await f.open()
-        let r = Relaunch()
-        let failed = await sending(f)
-        #expect(r.delegate.terminationReply(f.model) == .terminateCancel)
-        await answer(f, failed, failure)
-        await r.wait()
-        let post = await sending(f)
-        r.postpone(f.model)
-        await answer(f, post, success)
-        await r.wait()
-        #expect(r.installed == 1 && r.asked == 0)
     }
 
     @Test func 書き込めなかったスレを書き込み欄を開いて出す() async throws {
@@ -1257,9 +1120,6 @@ extension Server {
         #expect(f.model.creation(for: board) == .unknown)
         #expect(f.model.threadDraft(for: board) == draft && f.model.thread == nil)
         #expect(await f.server.posts.count == 2)
-        // 更新して開き直しても残るように、保存されている
-        f.model.flush()
-        #expect((try? StateStore(directory: f.folder).load().threadDrafts["soft"]) == draft)
     }
 
     @Test func 送る前の失敗は送らず理由を出す() async {

@@ -45,17 +45,18 @@ import AppKit
         cache.removeAllCachedResponses()
         removeNotifications()
         let left = removeFiles()
-        // ウインドウの位置なども入っているので、最後に消す
-        defaults.removePersistentDomain(forName: domain)
-        guard left.isEmpty else {
-            return notify("一部を消せませんでした", """
+        if !left.isEmpty {
+            notify("一部を消せませんでした", """
                 残っているもの:
                 \(left.joined(separator: "\n"))
 
-                保存は止めています。もう一度「いたまえを削除…」を選ぶか、終了してください。
+                いたまえを終了します。もう一度消すには、開き直して「いたまえを削除…」を選んでください。
                 """)
         }
-        reveal()
+        // ウインドウの位置なども入っているので、最後に消す。知らせを出している間に書かれた分も残さない
+        defaults.removePersistentDomain(forName: domain)
+        if left.isEmpty { reveal() }
+        // 消した後のアプリは使い続けさせない
         terminate()
     }
 
@@ -76,7 +77,7 @@ import AppKit
             reason = "書き込みの結果を待っています。終わってから、もう一度選んでください。"
         } else if isUpdating() {
             // 入れ替えはアプリの終了を待っているので、消して終了すると始まる
-            reason = "更新の途中です。更新の画面を閉じるか、いたまえを一度終了して更新を入れてから、もう一度選んでください。"
+            reason = "更新の途中です。いたまえをいったん終了してから、もう一度選んでください（更新の準備ができていれば、終了のときに入ります）。"
         } else if isRunningElsewhere() {
             reason = "いたまえがもう1つ動いています。そちらを終了してから、もう一度選んでください。"
         } else {

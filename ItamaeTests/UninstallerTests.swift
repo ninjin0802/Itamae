@@ -31,6 +31,7 @@ private actor HeldTransport: HTTPTransport {
     var sending = false, updating = false, elsewhere = false, answer = true
     var events: [String] = [], messages: [String] = []
     var stop: () -> Void = {}
+    var whileNotifying: () -> Void = {}
 
     static let files = [
         "Library/Application Support/Itamae/state.json", "Library/Application Support/Itamae/logs/soft/1.dat",
@@ -64,7 +65,7 @@ private actor HeldTransport: HTTPTransport {
                     removeNotifications: { self.events.append("notifications") },
                     isSending: { self.sending }, isUpdating: { self.updating }, isRunningElsewhere: { self.elsewhere },
                     confirm: { self.messages.append($0); return self.answer },
-                    notify: { self.messages.append("\($0)\n\($1)") },
+                    notify: { self.messages.append("\($0)\n\($1)"); self.whileNotifying() },
                     stop: { self.events.append("stop"); self.stop() },
                     reveal: { self.events.append("reveal") },
                     terminate: { self.events.append("terminate") }).run()
@@ -97,8 +98,10 @@ private actor HeldTransport: HTTPTransport {
         }
     }
 
-    @Test func 消せないものがあれば知らせて終了しない() throws {
+    @Test func 消せないものがあれば知らせてから終了し設定は最後に消す() throws {
         let f = try Fixture()
+        // 知らせを出している間に書かれた設定も残さない
+        f.whileNotifying = { f.events.append("notify"); f.defaults.set("2026", forKey: "SULastCheckTime") }
         let locked = f.root.appending(path: "Library/WebKit/a")
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
         defer {
@@ -106,8 +109,9 @@ private actor HeldTransport: HTTPTransport {
             f.clean()
         }
         f.run()
-        #expect(f.events == ["stop", "notifications"])
+        #expect(f.events == ["stop", "notifications", "notify", "terminate"])
         #expect(f.messages.last?.contains("Library/WebKit") == true)
+        #expect(f.defaults.persistentDomain(forName: f.suite)?.isEmpty ?? true)
         #expect(!f.exists("Data/Library/Application Support/Itamae"))
     }
 
@@ -120,9 +124,10 @@ private actor HeldTransport: HTTPTransport {
             try FileManager.default.createSymbolicLink(at: f.base.appending(path: link),
                                                        withDestinationURL: f.base.appending(path: target))
         }
+        f.whileNotifying = { f.events.append("notify") }
         f.run()
         #expect(f.exists("real/Itamae/state.json") && f.exists("caches/keep"))
-        #expect(!f.events.contains("terminate"))
+        #expect(f.events == ["stop", "notifications", "notify", "terminate"])
     }
 
     @Test func 消した後に保存も通信の結果も書き戻さない() async throws {
@@ -183,7 +188,7 @@ private actor HeldTransport: HTTPTransport {
         f.updating = true
         f.run()
         #expect(f.untouched && f.events.isEmpty)
-        #expect(f.messages == ["今は削除できません\n更新の途中です。更新の画面を閉じるか、いたまえを一度終了して更新を入れてから、もう一度選んでください。"])
+        #expect(f.messages == ["今は削除できません\n更新の途中です。いたまえをいったん終了してから、もう一度選んでください（更新の準備ができていれば、終了のときに入ります）。"])
         f.updating = false
         f.run()
         #expect(f.events.contains("terminate"))

@@ -82,11 +82,7 @@ import Observation
     /// スレ立ての状況。キーは板の名前
     var creations: [String: PostingState] = [:]
     /// 今の送信のまとまりで、書き込めなかったもの
-    @ObservationIgnored var unsent: Unsent? {
-        didSet { if unsent != nil { failures += 1 } }
-    }
-    /// `unsent` を入れた回数。増えていれば、間に何かが書き込めなかった
-    @ObservationIgnored private(set) var failures = 0
+    @ObservationIgnored var unsent: Unsent?
     @ObservationIgnored var created: [String: Creation] = [:]
     @ObservationIgnored var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
