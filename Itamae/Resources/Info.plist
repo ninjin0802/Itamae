@@ -32,9 +32,9 @@
 	<!-- アプリの中からの更新（Sparkle。仕様書11章） -->
 	<key>SUFeedURL</key>
 	<string>https://github.com/ninjin0802/Itamae/releases/latest/download/appcast.xml</string>
-	<!-- 公開鍵を入れるまでの目印。このままだと updater は動かず、scripts/release.sh は止まる -->
+	<!-- 更新の署名の公開鍵。公開鍵の形でないと updater は動かず、scripts/release.sh は止まる -->
 	<key>SUPublicEDKey</key>
-	<string>SPARKLE_PUBLIC_KEY_NOT_SET</string>
+	<string>aVT+3J5LyIKqK5wlOvkqNCi/do7CCwxwEQL2c5tR9wg=</string>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUEnableAutomaticChecks</key>

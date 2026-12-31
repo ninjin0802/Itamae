@@ -25,6 +25,12 @@ import Testing
         #expect(value("SUEnableJavaScript") == nil && value("NSAppTransportSecurity") == nil)
     }
 
+    @Test func 公開鍵が入っていて目印ではない() {
+        let key = value("SUPublicEDKey") as? String
+        #expect(key != "SPARKLE_PUBLIC_KEY_NOT_SET")
+        #expect(AppUpdater.isConfigured(publicKey: key))
+    }
+
     @Test func テストの実行中はupdaterを作らない() throws {
         #expect(try #require(NSApp.delegate as? AppDelegate).updater == nil)
     }
