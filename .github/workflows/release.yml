@@ -43,6 +43,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # release.sh が、前のタグのビルド番号を調べる
+          fetch-depth: 0
       # checkout はタグの push で、注釈付きタグを軽量タグとして置くことがある
       - run: git fetch --force --no-tags origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
       - name: 同じタグの Release（下書きも）がないことを確かめる

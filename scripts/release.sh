@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 changes=$(git status --porcelain --untracked-files=normal)
 [ -z "${changes}" ] || die "コミットしていない変更があります"$'\n'"${changes}"
 
-setting() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p" Config/Version.xcconfig; }
+setting() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p" "${2:-Config/Version.xcconfig}"; }
 version=$(setting MARKETING_VERSION)
 prerelease=$(setting ITAMAE_PRERELEASE)
 [ -n "${version}" ] || die "Config/Version.xcconfig に MARKETING_VERSION がありません"
@@ -22,6 +22,17 @@ grep -qxF "v${version}" <<<"${tags}" ||
   die "HEAD にタグ v${version} がありません（HEAD のタグ: ${tags:-なし}）"
 [ "$(git cat-file -t "refs/tags/v${version}")" = tag ] ||
   die "v${version} が注釈付きタグではありません（git tag -a で付けてください）"
+
+# 更新はビルド番号で新しさを比べるので、増やし忘れた版は公開しても誰にも届かない。前のタグがそろっていないと比べられない
+[ "$(git rev-parse --is-shallow-repository)" = false ] || die "浅い clone ではタグを比べられません（履歴とタグをすべて取ってください）"
+build=$(setting CURRENT_PROJECT_VERSION)
+[[ ${build} =~ ^[0-9]+$ ]] || die "Config/Version.xcconfig の CURRENT_PROJECT_VERSION が整数ではありません: ${build}"
+for tag in $(git tag --list 'v*'); do
+  [ "${tag}" != "v${version}" ] || continue
+  old=$(git show "${tag}:Config/Version.xcconfig" | setting CURRENT_PROJECT_VERSION /dev/stdin) || die "${tag} のビルド番号を読めません"
+  [ "${build}" -gt "${old}" ] ||
+    die "ビルド番号 ${build} が ${tag} の ${old} より大きくありません（Config/Version.xcconfig の CURRENT_PROJECT_VERSION を増やしてください）"
+done
 
 # 目印のままだと、配った版が更新を受け取れない
 public_key=$(plutil -extract SUPublicEDKey raw Itamae/Resources/Info.plist)
