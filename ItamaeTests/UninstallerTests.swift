@@ -28,7 +28,7 @@ private actor HeldTransport: HTTPTransport {
     lazy var defaults = UserDefaults(suiteName: suite)!
     let cookies = URLSessionConfiguration.ephemeral.httpCookieStorage!
     lazy var cache = URLCache(memoryCapacity: 0, diskCapacity: 1_000_000, directory: base.appending(path: "urlcache"))
-    var sending = false, elsewhere = false, answer = true
+    var sending = false, updating = false, elsewhere = false, answer = true
     var events: [String] = [], messages: [String] = []
     var stop: () -> Void = {}
 
@@ -62,7 +62,7 @@ private actor HeldTransport: HTTPTransport {
     func run() {
         Uninstaller(root: root, defaults: defaults, domain: suite, cookies: cookies, cache: cache,
                     removeNotifications: { self.events.append("notifications") },
-                    isSending: { self.sending }, isRunningElsewhere: { self.elsewhere },
+                    isSending: { self.sending }, isUpdating: { self.updating }, isRunningElsewhere: { self.elsewhere },
                     confirm: { self.messages.append($0); return self.answer },
                     notify: { self.messages.append("\($0)\n\($1)") },
                     stop: { self.events.append("stop"); self.stop() },
@@ -176,5 +176,16 @@ private actor HeldTransport: HTTPTransport {
         #expect(!items.isEmpty && found.isEmpty, "\(found)")
         let app = try #require(NSApp.mainMenu?.items.first?.submenu).items
         #expect(!zip(app, app.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
+    }
+
+    @Test func 更新の途中は削除せず理由を出し終われば削除できる() throws {
+        let f = try Fixture(); defer { f.clean() }
+        f.updating = true
+        f.run()
+        #expect(f.untouched && f.events.isEmpty)
+        #expect(f.messages == ["今は削除できません\n更新の途中です。更新の画面を閉じるか、入れ替えが終わってから、もう一度選んでください。"])
+        f.updating = false
+        f.run()
+        #expect(f.events.contains("terminate"))
     }
 }

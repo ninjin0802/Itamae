@@ -4,6 +4,8 @@ import Sparkle
 /// メニューと設定が使う、更新の操作。テストでは差し替える
 @MainActor protocol Updating: AnyObject {
     var canCheckForUpdates: Bool { get }
+    /// 確認、ダウンロード、入れ替え待ちの途中
+    var sessionInProgress: Bool { get }
     var automaticallyChecksForUpdates: Bool { get set }
     func checkForUpdates()
 }

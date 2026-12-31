@@ -14,6 +14,7 @@ import AppKit
     let cache: URLCache
     let removeNotifications: () -> Void
     let isSending: () -> Bool
+    let isUpdating: () -> Bool
     let isRunningElsewhere: () -> Bool
     let confirm: (_ message: String) -> Bool
     let notify: (_ title: String, _ message: String) -> Void
@@ -73,6 +74,9 @@ import AppKit
         let reason: String
         if isSending() {
             reason = "書き込みの結果を待っています。終わってから、もう一度選んでください。"
+        } else if isUpdating() {
+            // 入れ替えはアプリの終了を待っているので、消して終了すると始まる
+            reason = "更新の途中です。更新の画面を閉じるか、入れ替えが終わってから、もう一度選んでください。"
         } else if isRunningElsewhere() {
             reason = "いたまえがもう1つ動いています。そちらを終了してから、もう一度選んでください。"
         } else {

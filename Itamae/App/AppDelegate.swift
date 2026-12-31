@@ -180,6 +180,7 @@ import UserNotifications
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             },
             isSending: { model.isSending },
+            isUpdating: { [weak self] in self?.updater?.sessionInProgress == true },
             isRunningElsewhere: {
                 NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
                     .contains { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }

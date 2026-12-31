@@ -5,6 +5,7 @@ import Testing
 @MainActor final class FakeUpdater: Updating {
     var canCheckForUpdates = true
     var automaticallyChecksForUpdates = true
+    var sessionInProgress = false
     var checks = 0
     func checkForUpdates() { checks += 1 }
 }
