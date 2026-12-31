@@ -58,6 +58,8 @@ final class SettingsWindowController: NSWindowController {
     private let model: AppModel
     private let preferences: Preferences
     private let cookies: HTTPCookieStorage
+    /// 自動で確かめるかは Sparkle が覚えるので、こちらには持たない
+    private let updater: (any Updating)?
     let tabs = NSTabViewController()
     let appearance = NSPopUpButton(), font = NSPopUpButton(), spacing = NSPopUpButton(), accent = NSPopUpButton()
     let rows = NSPopUpButton(), sort = NSPopUpButton(), direction = NSPopUpButton(), media = NSPopUpButton()
@@ -66,6 +68,7 @@ final class SettingsWindowController: NSWindowController {
     let interval = NSSlider()
     let intervalLabel = NSTextField(labelWithString: "")
     let notifies = NSButton(checkboxWithTitle: "自分への返信を通知する", target: nil, action: nil)
+    let checksUpdates = NSButton(checkboxWithTitle: "新しい版を自動で確かめる", target: nil, action: nil)
     let sizeLabel = NSTextField(labelWithString: "")
     let logSize = NSTextField(labelWithString: "")
     let deleteLogs = NSButton(title: "ログを削除…", target: nil, action: nil)
@@ -78,7 +81,8 @@ final class SettingsWindowController: NSWindowController {
     let ng: NGSettings
     let keys: KeySettings
 
-    init(model: AppModel, preferences: Preferences, cookies: HTTPCookieStorage) {
+    init(model: AppModel, preferences: Preferences, cookies: HTTPCookieStorage, updater: (any Updating)? = nil) {
+        self.updater = updater
         self.model = model
         self.preferences = preferences
         self.cookies = cookies
@@ -99,7 +103,7 @@ final class SettingsWindowController: NSWindowController {
         addTab("レス", "text.bubble", [
             ("画像の自動表示", media), ("自動更新の間隔", NSStackView(views: [interval, intervalLabel])), ("", note),
         ])
-        addTab("通知", "bell", [("通知", notifies)])
+        addTab("通知", "bell", [("通知", notifies), ("", checksUpdates)])
         status.textColor = .secondaryLabelColor
         status.preferredMaxLayoutWidth = 260
         let data = addTab("データ", "internaldrive", [
@@ -133,6 +137,7 @@ final class SettingsWindowController: NSWindowController {
         ng.confirm = confirm
 
         show(state)
+        showUpdates()
         refreshLogSize()
         Task { [weak self, preferences] in
             for await state in Observations({ Self.state(of: preferences) }) {
@@ -148,6 +153,7 @@ final class SettingsWindowController: NSWindowController {
         refreshLogSize()
         status.stringValue = ""
         keys.notice.stringValue = ""
+        showUpdates()
         super.showWindow(sender)
     }
 
@@ -204,7 +210,7 @@ final class SettingsWindowController: NSWindowController {
         interval.widthAnchor.constraint(equalToConstant: 180).isActive = true
         interval.setAccessibilityLabel("自動更新の間隔")
 
-        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies, interval, position] as [NSControl] {
+        for control in [appearance, font, spacing, accent, rows, sort, direction, size, media, notifies, interval, position, checksUpdates] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -261,6 +267,11 @@ final class SettingsWindowController: NSWindowController {
         showInterval(state.interval)
     }
 
+    private func showUpdates() {
+        checksUpdates.isEnabled = updater != nil
+        checksUpdates.state = updater?.automaticallyChecksForUpdates == true ? .on : .off
+    }
+
     private func showInterval(_ seconds: Double) {
         intervalLabel.stringValue = "\(Int(seconds)) 秒"
         interval.setAccessibilityValueDescription(intervalLabel.stringValue)
@@ -282,6 +293,7 @@ final class SettingsWindowController: NSWindowController {
         case direction: preferences.threadAscending = direction.indexOfSelectedItem == 1
         case media: preferences.mediaDisplay = Self.mediaDisplays[media.indexOfSelectedItem].0
         case notifies: preferences.notifiesReplies = notifies.state == .on
+        case checksUpdates: updater?.automaticallyChecksForUpdates = checksUpdates.state == .on
         case interval:
             preferences.refreshInterval = interval.doubleValue
             showInterval(preferences.refreshInterval)
@@ -325,5 +337,7 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func resetClicked() {
         preferences.reset()
+        updater?.automaticallyChecksForUpdates = true
+        showUpdates()
     }
 }

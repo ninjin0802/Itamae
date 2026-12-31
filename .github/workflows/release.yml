@@ -35,12 +35,17 @@ jobs:
   draft:
     needs: [core, app]
     runs-on: macos-26
+    # 更新の署名の秘密鍵（SPARKLE_PRIVATE_KEY）はここに置く
+    environment: release
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # release.sh が、前のタグのビルド番号を調べる
+          fetch-depth: 0
       # checkout はタグの push で、注釈付きタグを軽量タグとして置くことがある
       - run: git fetch --force --no-tags origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
       - name: 同じタグの Release（下書きも）がないことを確かめる
@@ -51,6 +56,28 @@ jobs:
             exit 1
           fi
       - run: scripts/release.sh
+      - name: Sparkle の署名の道具を取る
+        run: |
+          archive="${RUNNER_TEMP}/sparkle.tar.xz"
+          curl -fsSL -o "${archive}" https://github.com/sparkle-project/Sparkle/releases/download/2.11.2/Sparkle-2.11.2.tar.xz
+          echo "5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528  ${archive}" | shasum -a 256 -c -
+          mkdir "${RUNNER_TEMP}/sparkle"
+          tar -xJf "${archive}" -C "${RUNNER_TEMP}/sparkle" ./bin/sign_update
+      - name: 更新の署名と appcast.xml を作る
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # ほかの処理に渡らないように、環境変数から外してから使う。鍵は標準入力だけで渡す
+          key=${SPARKLE_PRIVATE_KEY}
+          unset SPARKLE_PRIVATE_KEY
+          [ -n "${key}" ] || { echo "中止: Environment release の秘密 SPARKLE_PRIVATE_KEY がありません" >&2; exit 1; }
+          dmg="Itamae-${GITHUB_REF_NAME#v}.dmg"
+          sign_update="${RUNNER_TEMP}/sparkle/bin/sign_update"
+          signature=$(printf '%s' "${key}" | "${sign_update}" --ed-key-file - -p "${dmg}")
+          swift scripts/appcast.swift make "${dmg}" "${GITHUB_REF_NAME}" "${signature}" appcast.xml
+          printf '%s' "${key}" | "${sign_update}" --ed-key-file - appcast.xml
+          swift scripts/appcast.swift verify appcast.xml "${dmg}"
       - name: 下書きを作る
         run: |
           version=${GITHUB_REF_NAME#v}
@@ -78,5 +105,5 @@ jobs:
           } > "${notes}"
           prerelease=
           case "${version}" in *-*) prerelease=--prerelease ;; esac
-          gh release create "${GITHUB_REF_NAME}" "${dmg}" "${dmg}.sha256" \
+          gh release create "${GITHUB_REF_NAME}" "${dmg}" "${dmg}.sha256" appcast.xml \
             --draft --verify-tag ${prerelease} --title "いたまえ ${version}" --notes-file "${notes}"

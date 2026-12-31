@@ -25,7 +25,7 @@ macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 **[配布ページから最新版をダウンロード](https://github.com/ninjin0802/Itamae/releases/latest)**
 
-「Assets」にある `Itamae-0.2.0.dmg` を選びます（番号は版ごとに変わります）。macOS 26 以降の、Apple シリコンの Mac で動きます。
+「Assets」にある `Itamae-0.3.0.dmg` を選びます（番号は版ごとに変わります）。macOS 26 以降の、Apple シリコンの Mac で動きます。
 
 ## 特長
 
@@ -104,6 +104,15 @@ macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 Control キーを押しながら開く方法では回避できません（macOS 15 以降）。詳しくは [Apple の案内](https://support.apple.com/en-au/102445)を見てください。
 
+## 新しい版への更新
+
+0.3.0 からは、アプリの中で更新できます。1日に1回だけ新しい版を確かめ、見つかると変更点を見せます。入れ替えるかは、そのときに選べます。勝手には入れ替えません。
+
+- 自分で確かめるには、メニューの「新しい版を確かめる…」を選びます。
+- 自動で確かめるのは、設定の「通知」の「新しい版を自動で確かめる」でオフにできます。
+- 確かめるときは GitHub に接続します。GitHub には IP アドレスと、アプリ名と版が伝わります。使っている人や Mac の情報は送りません。
+- **0.2.0 以前を使っている場合は、一度だけ手で入れ替えてください**（上の「入れ方」と同じ手順です）。
+
 ## ショートカットキー
 
 | キー | 動き |
@@ -166,9 +175,10 @@ Control キーを押しながら開く方法では回避できません（macOS 
 
 1. `⌘,` で設定を開き、「データ」の「いたまえを削除…」を選び、「削除して終了」を押す
 2. Finder で開いた場所にある `Itamae.app`（いたまえ）をゴミ箱に入れる
-3. macOS が管理するフォルダの枠はアプリから消せないので残ります。これも消したい場合は、Finder の「移動」→「フォルダへ移動…」で次の2つを開き、手で消してください
+3. macOS が管理するフォルダの枠と、アプリの中から更新したときにできる空のフォルダは、アプリから消せないので残ります。これも消したい場合は、Finder の「移動」→「フォルダへ移動…」で次の場所を開き、手で消してください
    - `~/Library/Containers/io.github.ninjin0802.itamae`
    - `~/Library/Application Scripts/io.github.ninjin0802.itamae`
+   - `~/Library/Caches/io.github.ninjin0802.itamae`（アプリの中から更新したことがある場合）
 
 先にアプリをゴミ箱に入れてしまった場合は、保存データが残っています。3 の手順で消せます。
 
@@ -177,7 +187,7 @@ Control キーを押しながら開く方法では回避できません（macOS 
 SHA-256 は[配布ページ（Release）](https://github.com/ninjin0802/Itamae/releases/latest)に載せています。手元の dmg と同じ値か確かめてから開いてください。ターミナルで次を実行します（ファイル名は手元のものに合わせます）。
 
 ```sh
-shasum -a 256 ~/Downloads/Itamae-0.2.0.dmg
+shasum -a 256 ~/Downloads/Itamae-0.3.0.dmg
 ```
 
 値が違う場合は開かないでください。
@@ -194,4 +204,4 @@ shasum -a 256 ~/Downloads/Itamae-0.2.0.dmg
 
 [MIT License](LICENSE)。Copyright (c) 2026 ninjin
 
-同梱しているフォント Monapo は [IPA フォントライセンス v1.0](Itamae/Resources/Fonts/IPA_Font_License_Agreement_v1.0.txt) です。
+更新には [Sparkle](https://sparkle-project.org/)（[ライセンス](Itamae/Resources/Licenses/Sparkle-LICENSE.txt)）を使っています。同梱しているフォント Monapo は [IPA フォントライセンス v1.0](Itamae/Resources/Fonts/IPA_Font_License_Agreement_v1.0.txt) です。

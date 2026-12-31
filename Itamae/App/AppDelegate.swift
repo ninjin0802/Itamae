@@ -1,16 +1,18 @@
 import AppKit
 import ItamaeCore
 import Observation
+import Sparkle
 import UserNotifications
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var model: AppModel?
     private var mainWindow: MainWindowController?
     private var replyWatch: ReplyWatch?
     private var preferences: Preferences?
     private var settingsWindow: SettingsWindowController?
     private lazy var creditsWindow = CreditsWindowController()
-    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    private var updaterController: SPUStandardUpdaterController?
+    var updater: (any Updating)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -34,6 +36,15 @@ import UserNotifications
         mainWindow?.showWindow(nil)
         mainWindow?.start()
         watchReplies(model, preferences)
+        startUpdater()
+    }
+
+    // 入れ替えの前に Sparkle はアプリに終了を求めるので、書き込み中の扱いは終了の確認がそのまま受け持つ
+    private func startUpdater() {
+        guard AppUpdater.isConfigured(publicKey: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) else { return }
+        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        updaterController = controller
+        updater = controller.updater
     }
 
     private func watchReplies(_ model: AppModel, _ preferences: Preferences) {
@@ -106,7 +117,7 @@ import UserNotifications
 
     @objc func openSettings(_ sender: Any?) {
         guard let model, let preferences else { return }
-        let window = settingsWindow ?? SettingsWindowController(model: model, preferences: preferences, cookies: .shared)
+        let window = settingsWindow ?? SettingsWindowController(model: model, preferences: preferences, cookies: .shared, updater: updater)
         settingsWindow = window
         window.showWindow(nil)
     }
@@ -115,8 +126,12 @@ import UserNotifications
         creditsWindow.showWindow(nil)
     }
 
-    @objc func openReleases(_ sender: Any?) {
-        openURL(CreditsWindowController.repository.appending(path: "releases"))
+    @objc func checkForUpdates(_ sender: Any?) {
+        updater?.checkForUpdates()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(checkForUpdates(_:)) || updater?.canCheckForUpdates == true
     }
 
     // テストで起動した本体は model がないので、ここから先へ進まない
@@ -139,6 +154,7 @@ import UserNotifications
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             },
             isSending: { model.isSending },
+            isUpdating: { [weak self] in self?.updater?.sessionInProgress == true },
             isRunningElsewhere: {
                 NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
                     .contains { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
@@ -152,6 +168,8 @@ import UserNotifications
             notify: { _ = alert($0, $1).runModal() },
             stop: { [weak self] in
                 model.discard()
+                // 消した後に、確認した日時を書き戻させない
+                self?.updater?.automaticallyChecksForUpdates = false
                 self?.replyWatch?.stop()
                 self?.replyWatch = nil
                 self?.mainWindow?.posts.media.reset()

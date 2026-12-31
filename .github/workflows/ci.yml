@@ -20,6 +20,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/appcast-test.sh
+      - run: scripts/release-test.sh
       - run: xcodebuild test -project Itamae.xcodeproj -scheme Itamae -destination 'platform=macOS' -resultBundlePath "$RUNNER_TEMP/Itamae.xcresult"
       # 落ちた原因の記録はランナーと一緒に消えるので、失敗したときだけ残す
       - if: failure()

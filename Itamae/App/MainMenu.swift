@@ -26,7 +26,7 @@ extension AppDelegate {
         }
         add("いたまえ", [
             item("いたまえについて", #selector(openAbout(_:)), ""),
-            item("新しい版を確かめる…", #selector(openReleases(_:)), ""),
+            item("新しい版を確かめる…", #selector(checkForUpdates(_:)), ""),
             .separator(),
             item("設定…", #selector(openSettings(_:)), ","),
             .separator(),
