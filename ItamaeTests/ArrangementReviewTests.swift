@@ -26,6 +26,67 @@ private extension Main {
     }
 }
 
+@MainActor private final class FocusLog {
+    var stage = "", lost = ""
+    func record(_ route: String) {
+        lost += "\n[\(stage)] \(route)\n" + Thread.callStackSymbols.joined(separator: "\n")
+    }
+}
+
+/// macOS 26 の CI で2回、入力先が外れた。手元では再現しないので、次に外れたら段階と呼び出し元を残す
+@MainActor private func 入力中に並べ方を変える(marked: Bool, pairs: [(Position, Position)]) async throws {
+    let m = Main(); defer { m.clean() }
+    m.window.setContentSize(NSSize(width: 1400, height: 720))
+    let log = FocusLog()
+    let watch = m.window.observe(\.firstResponder, options: [.old, .new]) { _, change in
+        MainActor.assumeIsolated {
+            if change.oldValue is NSTextView, !(change.newValue is NSTextView) { log.record("firstResponder") }
+        }
+    }
+    defer { watch.invalidate() }
+    // AppKit が KVO を知らせずに入力先を外しても、編集の終わりは届く
+    let ended = NotificationCenter.default.addObserver(forName: NSControl.textDidEndEditingNotification,
+                                                       object: m.search, queue: nil) { _ in
+        MainActor.assumeIsolated { log.record("textDidEndEditing") }
+    }
+    defer { NotificationCenter.default.removeObserver(ended) }
+    for (from, to) in pairs {
+        try await m.arrange(from)
+        log.stage = "入力の前"
+        log.lost = ""
+        var state: String {
+            "\(from)→\(to) \(log.stage) responder=\(String(describing: m.window.firstResponder.map { type(of: $0) })) editor=\(m.search.currentEditor() != nil) 欄が窓にある=\(m.search.window === m.window)\(log.lost)"
+        }
+        m.controller.searchThreads(nil)
+        #expect(m.window.firstResponder === m.search.currentEditor(), "\(state)")
+        let editor = try #require(m.search.currentEditor() as? NSTextView, "\(state)")
+        func focused() -> Bool { m.search.currentEditor() === editor && m.window.firstResponder === editor }
+        editor.selectAll(nil)
+        editor.insertText("すれ", replacementRange: editor.selectedRange())
+        #expect(focused(), "\(state)")
+        log.stage = "待っている間"
+        // 変換を始めると、まだ届いていない絞り込みは取り消される
+        try await m.wait { m.model.filter == "すれ" }
+        #expect(focused(), "\(state)")
+        log.stage = "並べ替えの前"
+        if marked {
+            editor.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+        } else {
+            editor.setSelectedRange(NSRange(location: 1, length: 1))
+        }
+        let text = editor.string, selected = editor.selectedRange(), filter = m.model.filter
+        #expect(focused(), "\(state)")
+        log.stage = "並べ替えの間"
+        try await m.arrange(to)
+        let now = m.search.currentEditor() as? NSTextView
+        let kept = now != nil && m.window.firstResponder === now
+        #expect(kept && now?.string == text && now?.selectedRange() == selected
+                && now?.hasMarkedText() == marked && m.model.filter == filter,
+                "kept=\(kept) \(String(describing: now?.string)) \(String(describing: now?.selectedRange())) filter=\(m.model.filter) \(state)")
+    }
+}
+
 extension ToolbarTests {
     @Test(arguments: [false, true], [Preferences.ThreadListPosition.left, .right])
     func 狭い窓で上下から左右にすると幅を広げる(hidden: Bool, position: Preferences.ThreadListPosition) async throws {
@@ -126,44 +187,25 @@ extension ToolbarTests {
         #expect(m.window.frame.maxX <= visible.maxX)
     }
 
-    @Test(arguments: [false, true]) func 検索欄に入力中に並べ方を変えても入力先と変換中の文字を保つ(marked: Bool) async throws {
+    // 畳まれた欄が隠れたまま入力先になると、ほかの view が隠れたときに AppKit が入力先を外す
+    @Test func 検索欄に入った直後にほかの表示が隠れても入力先は外れない() async throws {
         let m = Main(); defer { m.clean() }
         m.window.setContentSize(NSSize(width: 1400, height: 720))
-        // macOS 26 の CI で1回だけ入力先が外れた。手元では再現しないので、次に外れたら呼び出し元を残す
-        var lost = ""
-        let watch = m.window.observe(\.firstResponder, options: [.old, .new]) { _, change in
-            MainActor.assumeIsolated {
-                if change.oldValue is NSTextView, !(change.newValue is NSTextView) {
-                    lost = Thread.callStackSymbols.joined(separator: "\n")
-                }
-            }
-        }
-        defer { watch.invalidate() }
-        for from in positions {
-            for to in positions where to != from {
-                try await m.arrange(from)
-                #expect(m.window.makeFirstResponder(m.search))
-                let editor = try #require(m.search.currentEditor() as? NSTextView)
-                editor.selectAll(nil)
-                editor.insertText("すれ", replacementRange: editor.selectedRange())
-                // 変換を始めると、まだ届いていない絞り込みは取り消される
-                try await m.wait { m.model.filter == "すれ" }
-                if marked {
-                    editor.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0),
-                                         replacementRange: NSRange(location: NSNotFound, length: 0))
-                } else {
-                    editor.setSelectedRange(NSRange(location: 1, length: 1))
-                }
-                let text = editor.string, selected = editor.selectedRange(), filter = m.model.filter
-                lost = ""
-                try await m.arrange(to)
-                let now = m.search.currentEditor() as? NSTextView
-                let kept = now != nil && m.window.firstResponder === now
-                #expect(kept && now?.string == text && now?.selectedRange() == selected
-                        && now?.hasMarkedText() == marked && m.model.filter == filter,
-                        "\(from)→\(to) kept=\(kept) responder=\(type(of: m.window.firstResponder!)) \(String(describing: now?.string)) \(String(describing: now?.selectedRange())) filter=\(m.model.filter)\n\(lost)")
-            }
-        }
+        m.window.layoutIfNeeded()
+        try await m.wait { m.posts.scroll.isHidden }
+        try #require(m.search.isHidden, "左の並びでは欄は畳まれている")
+        m.controller.searchThreads(nil)
+        let editor = try #require(m.search.currentEditor())
+        #expect(!m.search.isHidden)
+        m.posts.placeholder.isHidden = true
+        #expect(m.window.firstResponder === editor && m.search.currentEditor() === editor,
+                "\(String(describing: m.window.firstResponder))")
+    }
+
+    @Test(arguments: [false, true]) func 検索欄に入力中に並べ方を変えても入力先と変換中の文字を保つ(marked: Bool) async throws {
+        try await 入力中に並べ方を変える(marked: marked, pairs: positions.flatMap { from in
+            positions.filter { $0 != from }.map { (from, $0) }
+        })
     }
 
     @Test(arguments: [(Preferences.ThreadListPosition.bottom, Preferences.ThreadListPosition.top), (.top, .bottom)])
