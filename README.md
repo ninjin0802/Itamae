@@ -25,7 +25,7 @@ macOS 26 以降・Apple シリコン ｜ [MIT License](LICENSE)
 
 **[配布ページから最新版をダウンロード](https://github.com/ninjin0802/Itamae/releases/latest)**
 
-「Assets」にある `Itamae-0.2.0.dmg` を選びます（番号は版ごとに変わります）。macOS 26 以降の、Apple シリコンの Mac で動きます。
+「Assets」にある `Itamae-0.3.0.dmg` を選びます（番号は版ごとに変わります）。macOS 26 以降の、Apple シリコンの Mac で動きます。
 
 ## 特長
 
@@ -187,7 +187,7 @@ Control キーを押しながら開く方法では回避できません（macOS 
 SHA-256 は[配布ページ（Release）](https://github.com/ninjin0802/Itamae/releases/latest)に載せています。手元の dmg と同じ値か確かめてから開いてください。ターミナルで次を実行します（ファイル名は手元のものに合わせます）。
 
 ```sh
-shasum -a 256 ~/Downloads/Itamae-0.2.0.dmg
+shasum -a 256 ~/Downloads/Itamae-0.3.0.dmg
 ```
 
 値が違う場合は開かないでください。
