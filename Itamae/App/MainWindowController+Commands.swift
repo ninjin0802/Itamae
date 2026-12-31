@@ -95,6 +95,8 @@ extension MainWindowController {
 
     @objc func searchThreads(_ sender: Any?) {
         window?.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first?.beginSearchInteraction()
+        // 欄が開き切る前にほかの view が隠れると AppKit が入力先を外すので、その場で開く
+        window?.layoutIfNeeded()
     }
 
     @objc func findInThread(_ sender: Any?) { posts.find.open() }

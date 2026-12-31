@@ -57,7 +57,8 @@ private extension Main {
         var state: String {
             "\(from)→\(to) \(log.stage) responder=\(String(describing: m.window.firstResponder.map { type(of: $0) })) editor=\(m.search.currentEditor() != nil) 欄が窓にある=\(m.search.window === m.window)\(log.lost)"
         }
-        #expect(m.window.makeFirstResponder(m.search), "\(state)")
+        m.controller.searchThreads(nil)
+        #expect(m.window.firstResponder === m.search.currentEditor(), "\(state)")
         let editor = try #require(m.search.currentEditor() as? NSTextView, "\(state)")
         func focused() -> Bool { m.search.currentEditor() === editor && m.window.firstResponder === editor }
         editor.selectAll(nil)
@@ -184,6 +185,21 @@ extension ToolbarTests {
         m.controller.windowDidExitFullScreen(note)
         m.controller.windowDidResize(note)
         #expect(m.window.frame.maxX <= visible.maxX)
+    }
+
+    // 畳まれた欄が隠れたまま入力先になると、ほかの view が隠れたときに AppKit が入力先を外す
+    @Test func 検索欄に入った直後にほかの表示が隠れても入力先は外れない() async throws {
+        let m = Main(); defer { m.clean() }
+        m.window.setContentSize(NSSize(width: 1400, height: 720))
+        m.window.layoutIfNeeded()
+        try await m.wait { m.posts.scroll.isHidden }
+        try #require(m.search.isHidden, "左の並びでは欄は畳まれている")
+        m.controller.searchThreads(nil)
+        let editor = try #require(m.search.currentEditor())
+        #expect(!m.search.isHidden)
+        m.posts.placeholder.isHidden = true
+        #expect(m.window.firstResponder === editor && m.search.currentEditor() === editor,
+                "\(String(describing: m.window.firstResponder))")
     }
 
     @Test(arguments: [false, true]) func 検索欄に入力中に並べ方を変えても入力先と変換中の文字を保つ(marked: Bool) async throws {
