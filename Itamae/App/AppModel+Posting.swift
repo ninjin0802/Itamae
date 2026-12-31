@@ -56,17 +56,6 @@ extension AppModel {
     func cancelPost() {
         guard let id = thread?.id, case .confirm = posting else { return }
         postings[id] = nil
-        dismissPost(id)
-    }
-
-    /// 書き込めなかったことを見たうえで取りやめた（確認の `やめる`、欄を閉じる）。待たせている更新の入れ替えが進む。
-    /// 送信中は、終了を待つ側が使うので消さない
-    func dismissPost(_ id: ThreadID) {
-        if !isSending, case .post(id, _) = unsent { unsent = nil }
-    }
-
-    func dismissThread() {
-        if !isSending, unsent == .thread { unsent = nil }
     }
 
     private func beginSending() {
@@ -149,7 +138,6 @@ extension AppModel {
     func cancelThread(on board: Board) {
         guard case .confirm = creation(for: board) else { return }
         creations[board.directory] = nil
-        dismissThread()
     }
 
     private func finishCreation(_ outcome: PostOutcome, _ key: String) async {

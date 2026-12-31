@@ -183,7 +183,7 @@ private actor HeldTransport: HTTPTransport {
         f.updating = true
         f.run()
         #expect(f.untouched && f.events.isEmpty)
-        #expect(f.messages == ["今は削除できません\n更新の途中です。更新の画面を閉じるか、入れ替えが終わってから、もう一度選んでください。"])
+        #expect(f.messages == ["今は削除できません\n更新の途中です。更新の画面を閉じるか、いたまえを一度終了して更新を入れてから、もう一度選んでください。"])
         f.updating = false
         f.run()
         #expect(f.events.contains("terminate"))

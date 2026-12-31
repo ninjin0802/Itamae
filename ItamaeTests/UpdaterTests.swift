@@ -1,4 +1,5 @@
 import AppKit
+import Sparkle
 import Testing
 @testable import Itamae
 
@@ -88,5 +89,15 @@ import Testing
         for part in ["Andy Matuschak", "EXTERNAL LICENSES", "Colin Percival", "Yuta Mori", "Orson Peters", "Mark Hamlin"] {
             #expect(text.contains(part), "\(part)")
         }
+    }
+
+    @Test func 削除を始めた後は更新を確かめない() throws {
+        // 始めないので、通信も予定もない
+        let app = AppUpdater(starting: false) { _ in false }
+        let updater = try #require(app.updater)
+        #expect(throws: Never.self) { try app.updater(updater, mayPerform: .updatesInBackground) }
+        app.disable()
+        #expect(throws: (any Error).self) { try app.updater(updater, mayPerform: .updatesInBackground) }
+        #expect(throws: (any Error).self) { try app.updater(updater, mayPerform: .updates) }
     }
 }

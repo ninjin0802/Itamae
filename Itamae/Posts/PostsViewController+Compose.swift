@@ -15,7 +15,6 @@ extension PostsViewController {
     }
 
     func closeCompose() {
-        if let id = model.thread?.id { model.dismissPost(id) }
         setCompose(open: false)
         view.window?.makeFirstResponder(text)
     }

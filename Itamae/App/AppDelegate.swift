@@ -78,7 +78,25 @@ import UserNotifications
         return alert.runModal() == .alertFirstButtonReturn
     }
     var terminate: () -> Void = { NSApp.terminate(nil) }
+    /// 書き込めていないものがあるまま更新する前に聞く。true は更新する
+    var askBeforeInstall: () -> Bool = {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "書き込めていないものがあります"
+        alert.informativeText = """
+            更新して開き直すと、確認画面やエラーの表示は消えます。書いた内容は下書きに残ります。
+            「内容を見る」を選ぶと、更新はいたまえを終了するときに入ります。
+            """
+        alert.addButton(withTitle: "内容を見る")
+        alert.addButton(withTitle: "更新して開き直す")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+    /// 終了の待ちと、更新の入れ替えの待ち。互いに取り消さない
     private(set) var waiting: Task<Void, Never>?
+    private(set) var installWaiting: Task<Void, Never>?
+    private var isQuitWaiting = false
+    /// 終了を待つと決めた回の入れ替えは、終了に任せる（二度呼ばず、聞くことも重ねない）
+    private var leavesInstallToQuit = false
     /// 終了を待っていた送信が書き込めなかったときに、内容を見せる
     lazy var reveal: (AppModel.Unsent) -> Void = { [weak self] unsent in
         NSApp.activate()
@@ -94,29 +112,27 @@ import UserNotifications
     func terminationReply(_ model: AppModel) -> NSApplication.TerminateReply {
         waiting?.cancel()
         guard model.isSending, askWhileSending() else { return .terminateNow }
+        isQuitWaiting = true
+        leavesInstallToQuit = true
         afterSending(model) { [weak self] in self?.terminate() }
         return .terminateCancel
     }
 
-    /// 更新の入れ替えは、書き込みの返事が来るまで待たせる。
-    /// Sparkle は `install` を呼ばないと先へ進まないので、書き込めていなければ内容を見せ、書き込めるか取りやめるまで持っておく
+    /// 更新の入れ替えは、書き込みの返事がそろうまで待たせる。呼ばなかった `install` の分は、終了のときに Sparkle が入れ替える
     func postponeRelaunch(_ model: AppModel, _ install: @escaping () -> Void) -> Bool {
         guard model.isSending else { return false }
-        waiting?.cancel()
-        waiting = Task { [weak self] in
-            var shown: AppModel.Unsent?
-            for await (isSending, unsent) in Observations({ (model.isSending, model.unsent) }) {
-                if isSending {
-                    shown = nil
-                } else if let unsent {
-                    if unsent != shown, !Task.isCancelled { self?.reveal(unsent) }
-                    shown = unsent
-                } else {
-                    break
-                }
+        installWaiting?.cancel()
+        leavesInstallToQuit = isQuitWaiting
+        let failures = model.failures
+        installWaiting = Task { [weak self] in
+            for await isSending in Observations({ model.isSending }) where !isSending { break }
+            guard !Task.isCancelled, let self, !leavesInstallToQuit else { return }
+            if model.unsent == nil, model.failures == failures { return install() }
+            if askBeforeInstall() {
+                install()
+            } else if let unsent = model.unsent {
+                reveal(unsent)
             }
-            guard !Task.isCancelled else { return }
-            install()
         }
         return true
     }
@@ -126,6 +142,7 @@ import UserNotifications
         waiting = Task { [weak self] in
             for await isSending in Observations({ model.isSending }) where !isSending { break }
             guard !Task.isCancelled else { return }
+            self?.isQuitWaiting = false
             // 書き込めていなければ閉じず、何が起きたかを見せる
             if let unsent = model.unsent { self?.reveal(unsent) } else { then() }
         }
@@ -194,8 +211,9 @@ import UserNotifications
             notify: { _ = alert($0, $1).runModal() },
             stop: { [weak self] in
                 model.discard()
-                // 消した後に、確認した日時を書き戻させない
-                self?.updater?.automaticallyChecksForUpdates = false
+                // 一部が残ってアプリを使い続けても、確認して設定を書き戻さないようにする
+                self?.appUpdater?.disable()
+                self?.updater = nil
                 self?.replyWatch?.stop()
                 self?.replyWatch = nil
                 self?.mainWindow?.posts.media.reset()
