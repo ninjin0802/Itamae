@@ -367,8 +367,81 @@ private actor Server: HTTPTransport {
         #expect(delegate.postponeRelaunch(f.model) { installed += 1 })
         await f.server.release(postURL)
         await post.value
-        await delegate.waiting?.value
+        await settle { !revealed.isEmpty }
         #expect(installed == 0 && revealed == [.post(a, host: listHost)])
+    }
+
+    /// 待ちの処理が進むのを待つ。条件がそろっても、余計な呼び出しがないか少し見る
+    private func settle(_ done: () -> Bool = { false }) async {
+        for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(5)) }
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    /// 送信中に入れ替えを頼み、返事を届ける
+    private func postpone(_ f: Fixture, _ delegate: AppDelegate, reply: String, _ install: @escaping () -> Void) async {
+        f.write("本文")
+        await f.server.set(postURL, reply)
+        await f.server.hold(postURL)
+        let post = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        #expect(delegate.postponeRelaunch(f.model, install))
+        await f.server.release(postURL)
+        await post.value
+    }
+
+    @Test func 確認の後に書き込めたら一度だけ入れ替える() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var installed = 0, revealed: [AppModel.Unsent] = []
+        delegate.reveal = { revealed.append($0) }
+        await postpone(f, delegate, reply: confirmPage(a)) { installed += 1 }
+        await settle { !revealed.isEmpty }
+        #expect(installed == 0 && revealed.count == 1)
+        await f.server.set(postURL, success)
+        await f.model.confirmPost()
+        await settle { installed > 0 }
+        #expect(installed == 1 && revealed.count == 1)
+    }
+
+    @Test(arguments: [confirmPage(a), failure])
+    func 取りやめたら一度だけ入れ替える(reply: String) async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var installed = 0, revealed: [AppModel.Unsent] = []
+        delegate.reveal = { revealed.append($0) }
+        await postpone(f, delegate, reply: reply) { installed += 1 }
+        await settle { !revealed.isEmpty }
+        #expect(installed == 0)
+        // 確認は「やめる」、失敗は欄を閉じる
+        f.model.cancelPost()
+        f.model.dismissPost(a)
+        await settle { installed > 0 }
+        #expect(installed == 1 && revealed.count == 1)
+    }
+
+    @Test func 頼み直しても二度呼ばず取り消した待ちは入れ替えない() async {
+        let f = Fixture(); defer { f.clean() }
+        await f.open()
+        let delegate = AppDelegate()
+        var installed = 0, revealed = 0
+        delegate.reveal = { _ in revealed += 1 }
+        f.write("本文")
+        await f.server.set(postURL, failure)
+        await f.server.hold(postURL)
+        let post = Task { await f.model.submitDraft() }
+        await f.server.waitFor(postURL)
+        #expect(delegate.postponeRelaunch(f.model) { installed += 1 })
+        #expect(delegate.postponeRelaunch(f.model) { installed += 10 })
+        await f.server.release(postURL)
+        await post.value
+        await settle { revealed > 0 }
+        // ふだんの終了は待ちを取り消す
+        #expect(delegate.terminationReply(f.model) == .terminateNow)
+        f.model.dismissPost(a)
+        await settle()
+        #expect(installed == 0 && revealed == 1)
     }
 
     @Test func 書き込めなかったスレを書き込み欄を開いて出す() async throws {
@@ -495,6 +568,26 @@ private actor Server: HTTPTransport {
         #expect(c.composer.body.string == "本文")
         c.f.model.cancelPost()
         #expect(c.posts.canReply)
+    }
+
+    @Test func 失敗した欄を閉じると待たせていた入れ替えが進む() async throws {
+        let c = Column(); defer { c.clean() }
+        try await c.open()
+        let delegate = AppDelegate()
+        var installed = 0, revealed = 0
+        delegate.reveal = { _ in revealed += 1 }
+        await c.f.server.set(postURL, failure)
+        await c.f.server.hold(postURL)
+        c.type("本文")
+        let post = Task { await c.f.model.submitDraft() }
+        await c.f.server.waitFor(postURL)
+        #expect(delegate.postponeRelaunch(c.f.model) { installed += 1 })
+        await c.f.server.release(postURL)
+        await post.value
+        try await c.wait { revealed == 1 }
+        #expect(installed == 0)
+        c.posts.closeCompose()
+        try await c.wait { installed == 1 }
     }
 
     /// 長いスレを開き、書き込み欄は閉じたままにする
@@ -1233,6 +1326,24 @@ extension Server {
                                           windowNumber: sheet.windowNumber, context: nil, characters: characters,
                                           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
         }
+    }
+
+    @Test func 立てられなかったシートを閉じると待たせていた入れ替えが進む() async throws {
+        let p = Panel(await creationFixture()); defer { p.f.clean() }
+        let delegate = AppDelegate()
+        var installed = 0, revealed = 0
+        delegate.reveal = { _ in revealed += 1 }
+        await p.f.server.set(postURL, failure)
+        await p.f.server.hold(postURL)
+        let task = Task { await p.f.model.createThread(on: board) }
+        await p.f.server.waitFor(postURL)
+        #expect(delegate.postponeRelaunch(p.f.model) { installed += 1 })
+        await p.f.server.release(postURL)
+        await task.value
+        try await p.wait { revealed == 1 && p.sheet.closeButton.isEnabled }
+        #expect(installed == 0)
+        p.sheet.closeButton.performClick(nil)
+        try await p.wait { installed == 1 }
     }
 
     @Test func 板の名前と下書きを出しEscで閉じても下書きは残る() async throws {

@@ -216,6 +216,7 @@ final class NewThreadSheet: NSPanel, NSTextViewDelegate, NSTextFieldDelegate {
 
     @objc private func closeSheet() {
         guard model.creation(for: board) != .sending else { return }
+        model.dismissThread()
         save()
         finish()
     }

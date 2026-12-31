@@ -98,10 +98,26 @@ import UserNotifications
         return .terminateCancel
     }
 
-    /// 更新の入れ替えは、書き込みの返事が来るまで待たせる
+    /// 更新の入れ替えは、書き込みの返事が来るまで待たせる。
+    /// Sparkle は `install` を呼ばないと先へ進まないので、書き込めていなければ内容を見せ、書き込めるか取りやめるまで持っておく
     func postponeRelaunch(_ model: AppModel, _ install: @escaping () -> Void) -> Bool {
         guard model.isSending else { return false }
-        afterSending(model, install)
+        waiting?.cancel()
+        waiting = Task { [weak self] in
+            var shown: AppModel.Unsent?
+            for await (isSending, unsent) in Observations({ (model.isSending, model.unsent) }) {
+                if isSending {
+                    shown = nil
+                } else if let unsent {
+                    if unsent != shown, !Task.isCancelled { self?.reveal(unsent) }
+                    shown = unsent
+                } else {
+                    break
+                }
+            }
+            guard !Task.isCancelled else { return }
+            install()
+        }
         return true
     }
 
